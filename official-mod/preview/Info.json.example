@@ -1,0 +1,12 @@
+{
+  "ModName": "Peach Workshop · Single Player Preview",
+  "PackageName": "PeachWorkshopSoloPreview",
+  "Version": "0.1.0-preview.1",
+  "DebugMode": false,
+  "Author": "Peach Workshop",
+  "Dependencies": ["UE4SS"],
+  "Tags": ["UE4SS", "Gameplay"],
+  "InstallRule": [
+    { "Type": "Lua", "Targets": ["./Scripts"] }
+  ]
+}
