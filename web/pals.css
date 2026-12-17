@@ -1,0 +1,139 @@
+/* The desktop window is scaled to at least 1120 CSS pixels by the host. */
+header{gap:clamp(6px,.65vw,14px)}
+nav{gap:clamp(3px,.5vw,12px)}
+nav button{padding:0 .52vw}
+header>button{white-space:nowrap}
+input[type=checkbox],input[type=range]{accent-color:var(--bold);cursor:pointer}
+input[type=checkbox]{height:17px;width:17px;margin:0;vertical-align:middle;flex:none}
+input[type=range]{width:100%;padding:0;margin:0;border:0}
+.pet-layout,.pet-tools{max-width:1430px;margin:auto}
+.pet-tools{margin-bottom:16px}
+.pet-tools select{max-width:32%}
+.pet-tools button,.pet-tools select{padding:6px 13px}
+.pet-layout{display:grid;grid-template-columns:minmax(358px,35%) minmax(0,1fr);gap:var(--pad);align-items:start}
+.pet-layout>*{min-width:0}
+.roster{position:sticky;top:92px}
+.roster .pad{gap:12px;padding-bottom:11px}
+.roster input[type=search]{font-size:15px;padding:11px 14px;background:var(--white)}
+.roster .pages{padding:8px 15px 13px;margin:0;border-top:1px solid var(--soft);font-size:14px}
+.roster select{padding:4px 5px;font-size:14px;margin-left:auto;max-width:31%}
+.filters{gap:3px}
+.filters button,.pet-tabs button,button.link,.pet-row button,.recipe button.recipe-parent{
+ border:0;box-shadow:none;background:transparent;min-width:0}
+.filters button,.link{font-size:14px;padding:5px 7px}
+.link{padding:2px 3px;color:var(--bold)}
+.filters .on,.pet-tabs .on,.pet-row.chosen,.trait b,#mateTraits button{background:color-mix(in srgb,var(--soft) 48%,var(--white));color:var(--bold)}
+.pet-rows{overflow:auto;max-height:clamp(288px,calc(100vh - 355px),760px);min-height:240px}
+.pet-row{padding:0 13px;gap:5px;border-left:4px solid transparent}
+.pet-row:hover{background:var(--lite)}
+.pet-row.chosen{border-left-color:var(--hot)}
+.pet-row button{padding:8px;justify-content:flex-start;text-align:left;color:var(--border);gap:12px;max-width:100%}
+.pet-row b,.pet-row small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pet-row small,.recipe-parent small{font-size:13px;font-weight:400}
+.pet-row em{font-size:12px;color:var(--bold);font-style:normal}
+.pet-layout .pic{height:52px;width:52px;flex:none}
+.pet-head{background:linear-gradient(120deg,#ffdaec,#fff3bf);padding:11px 20px;gap:18px}
+.classic .pet-head{background:linear-gradient(115deg,#dceaff,#d7f6f0)}
+.pet-head .pic{height:82px;width:82px}
+.pet-head h2{font-weight:900;margin-bottom:2px}
+.pet-head button{font-size:15px;padding:6px 12px}
+.pet-tabs{gap:5px}
+.pet-tabs button{padding:7px 14px}
+.pet-stat{display:grid;grid-template-columns:115px 1fr auto;align-items:center;gap:14px;padding:9px 0;border-bottom:1px solid var(--soft);min-height:47px}
+.pet-stat b{font-weight:500}
+.pet-stat input[type=number]{padding:4px;width:84px;background:var(--white);color:var(--bold)}
+.pet-stat input[type=number]:invalid{background:var(--yellow)}
+[data-sheet=basic] .between:last-child{margin-top:12px}
+[data-sheet=skills],[data-sheet=train]{display:grid;gap:9px;min-width:0}
+[data-sheet=train] h3{color:var(--bold)}
+[data-sheet=train] .pet-stat{padding:5px 0}
+#petNick{width:46%;padding:5px 10px;text-align:right}
+#petStatus{font-size:13px}
+.trait-selects{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;min-width:0}
+.trait-selects label{min-width:0}
+.trait-selects select,.move{display:block;font-size:15px;padding:7px;background:var(--white)}
+.current-traits .bar{min-height:48px}
+.current-traits .bar strong{font-size:20px;margin-right:auto}
+.current-traits .deco{display:none}
+#traitTiles,#presetPreview{display:grid;gap:9px}
+.trait{display:flex;align-items:baseline;gap:14px;line-height:1.6;font-size:15px}
+.trait b{display:inline-block;border-radius:7px;min-width:86px;padding:3px 9px;text-align:center;flex:none}
+.trait span{flex:1;min-width:0;overflow-wrap:anywhere}
+.trait small{flex:none}
+#traitBook{height:45vh;overflow:auto;padding-right:8px}
+#traitBook .trait{padding:9px 0;border-bottom:1px dashed var(--soft)}
+#traitBook b{max-width:125px}
+#modal:has(#traitBook){width:740px}
+#modal:has(#galleryBody){width:860px}
+.species-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+.species-grid button{display:grid;grid-template-columns:50px 1fr;text-align:left;gap:0 7px;padding:8px;font-size:15px}
+.species-grid .pic{grid-row:span 2;height:50px;width:50px}
+.species-grid button.selected{background:var(--soft)}
+.species-grid small{font-size:13px}
+.mate-layout .bar button{margin-left:auto}
+.mate-layout .bar:has(button) .deco{display:none}
+#modal label input[type=checkbox]{margin-right:6px}
+#modal select{min-width:0;width:100%}
+.mate-layout .bar{min-height:46px}
+.mate-layout .bar strong{font-size:20px}
+.mate-layout label{font-weight:700;gap:8px;min-width:0}
+.mate-layout select{width:100%;background:var(--white)}
+.mate-layout .gap{min-width:0;gap:10px}
+.mate-layout .pet-tabs{margin-bottom:10px}
+#mateTraits{flex-wrap:wrap;gap:7px}
+#mateTraits:empty{display:none}
+.parents-pick{align-items:end;gap:6px}
+.parents-pick select{padding:7px 5px;font-size:14px}
+.parents-pick .tiny{padding:4px 7px;margin-bottom:5px}
+.parents-pick label{flex:1}
+.offspring{background:var(--lite);border-radius:9px;padding:9px 13px}
+.recipe{border:1px solid var(--soft);border-radius:10px;padding:7px;background:var(--lite)}
+.recipe-line{display:grid;grid-template-columns:1fr 26px 1fr;gap:8px;align-items:center}
+.recipe-line.step{border-top:1px dashed var(--shadow);padding-top:6px;margin-top:6px}
+.step>.flex{padding-left:9px}
+.recipe-parent{min-width:0;text-align:left;justify-content:flex-start;padding:6px;gap:9px;overflow-wrap:anywhere}
+.recipe-parent .pic{width:49px;height:49px}
+.recipe-parent small{display:block}
+.recipe-parent b{font-size:16px}
+.recipe-parent .tiny{padding:3px 8px;font-size:13px}
+.recipe-parent .ink{font-weight:800}
+.recipe .ink{padding:0 8px}
+.recipe-parent .ink{padding:0}
+@media(max-width:1250px){
+ header{padding:0 12px}
+ nav{gap:2px}
+ nav button{padding:0 5px;gap:5px}
+ header .tiny{padding:5px 8px}
+ header>.mint{font-size:15px;padding:7px 10px}
+ .logo{font-size:19px;padding-left:1px}
+ .logo img{width:40px}
+ .filters button{padding:5px}
+ .pet-row{padding:0 9px}
+ .recipe-line{gap:2px}
+ .recipe-parent .pic{height:42px;width:42px}
+ .pet-layout .pet-head{gap:12px}
+ .pet-layout .bar{padding:7px 12px}
+ .pet-tabs button{padding:6px 10px}
+}
+@media(max-height:800px){
+ .roster{top:76px}
+ .pet-rows{max-height:calc(100vh - 330px)}
+ .pet-tools{margin-bottom:12px}
+ .pet-tools button,.pet-tools select{padding:5px 10px;font-size:15px}
+ .pet-layout .pet-head{padding:6px 15px}
+ .pet-head .pic{width:64px;height:64px}
+ .pet-layout .pad{padding:12px 15px}
+ .pet-layout .gap{gap:9px}
+ .pet-stat{min-height:39px;padding:5px 0}
+ .pet-stat input[type=number]{padding:2px 5px}
+ .pet-row button{padding:5px}
+ .pet-row .pic{width:46px;height:46px}
+ .pet-layout .stack{gap:13px}
+ .pet-layout .bar{min-height:42px;padding:5px 12px}
+ #traitTiles{gap:5px}
+ .trait{font-size:14px}
+ .pet-layout .pet-tabs button{padding:5px 12px}
+ .pet-head h2{font-size:19px}
+ .roster .pages{padding:6px 13px 10px}
+ .pet-layout input[type=search]{padding:7px 10px}
+}

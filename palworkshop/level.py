@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+import re
 import struct
+import unicodedata
 import uuid
 
 from .catalog import ITEMS, PALS
@@ -20,6 +22,23 @@ _NONE = b"\x05\0\0\0None\0"
 _ITEM_NAMES = {name.casefold(): name for name in ITEMS}
 _SPECIES = {name.casefold() for name in PALS}
 _TALENTS = {"hp": "Talent_HP", "attack": "Talent_Shot", "defense": "Talent_Defense"}
+_RANKS = {"stars": "Rank", "soulHp": "Rank_HP", "soulAttack": "Rank_Attack",
+          "soulDefense": "Rank_Defence", "soulWork": "Rank_CraftSpeed"}
+_SEX = {"EPalGenderType::Male": "M", "EPalGenderType::Female": "F"}
+_WAZA = "EPalWazaID::"
+# Minimum cumulative *Pal* XP (not player XP), indexed by level. The two
+# DT_PalExpTable versions in Steam build 27199634 diverge after level 60.
+_COMMON_XP = (
+    0, 0, 25, 56, 93, 138, 207, 306, 440, 616, 843, 1131, 1492, 1941, 2495,
+    3175, 4007, 5021, 6253, 7747, 9555, 11740, 14378, 17559, 21392, 26007,
+    31561, 38241, 46272, 55925, 67524, 81458, 98195, 118294, 142429, 171406,
+    206194, 247955, 298084, 358255, 430475, 517155, 621186, 746039, 895878,
+    1075701, 1291504, 1550483, 1861273, 2234236, 2681807, 3218908, 3863445,
+    4636905, 5565072, 6678888, 8015483, 9619412, 11544143, 13853835, 16625481,
+)
+_V1_XP = _COMMON_XP + (19535710, 22591450, 25799977, 29168930, 32706331)
+_V2_XP = (_COMMON_XP + (19951472, 23942677, 28732138, 34479507, 41376365)
+          + tuple(41376365 + n * 6896858 for n in range(1, 16)))
 _BAGS = {"CommonContainerId": "bag", "EssentialContainerId": "key", "FoodEquipContainerId": "food"}
 _PAL_BOXES = {"PalStorageContainerId": "storage", "OtomoCharacterContainerId": "party"}
 _CHESTS = {"ItemChest": 10, "ItemChest_02": 24, "ItemChest_03": 40, "ItemChest_04": 54}
@@ -30,7 +49,7 @@ _COPY_FIELDS = frozenset("""
     FullStomach PassiveSkillList OwnedTime OwnerPlayerUId OldOwnerPlayerUIds SlotId
     GotStatusPointList GotExStatusPointList LastJumpedLocation LastNickNameModifierPlayerUid
     FriendshipPoint FriendshipOtomoSec FriendshipActiveOtomoSec FriendshipBasecampSec
-    NickName FilteredNickName Rank Rank_HP Rank_Attack Rank_Defence
+    NickName FilteredNickName Rank Rank_HP Rank_Attack Rank_Defence Rank_CraftSpeed
 """.split())
 
 
@@ -151,7 +170,7 @@ def _field(fields, name, kind, inner=None):
     return tag
 
 
-def _root(src, player=False):
+def _root_fields(src, player=False):
     reader = _Reader(src)
     _check(reader.take(16) == b"GVAS" + struct.pack("<iii", 3, 522, 1008),
            "不支持此 GVAS 版本")
@@ -164,6 +183,11 @@ def _root(src, player=False):
     fields = reader.properties()
     _check(reader.take(4) == bytes(4))
     reader.finish()
+    return fields
+
+
+def _root(src, player=False):
+    fields = _root_fields(src, player)
     return _field(fields, "SaveData" if player else "worldSaveData", "StructProperty")
 
 
@@ -392,6 +416,97 @@ def _editable_pal(src, fields, species, passives):
                                 and src[imported.size_pos:imported.data] == bytes(10))
 
 
+def _growth_curve(src, header):
+    # Restrict level edits to verified save revisions. A mismatched save is
+    # still usable for unrelated edits, without guessing which table it uses.
+    try:
+        if _int(src, header, "Version") == 100:
+            revision = _int(src, header, "Revision")
+            if revision in (87654, 90464):
+                return _V1_XP
+            if revision in (100619, 102999, 106683):
+                return _V2_XP
+    except ValueError:
+        pass
+    return None
+
+
+def _moves(src, fields, name):
+    if name not in fields:
+        return []
+    reader = _field(fields, name, "ArrayProperty", "EnumProperty").reader(src)
+    count = reader.integer()
+    _check(0 <= count <= 512)
+    moves = []
+    for _ in range(count):
+        text = reader.string()
+        _check(re.fullmatch(r"EPalWazaID::[A-Za-z0-9_]{1,128}", text))
+        skill = text.removeprefix(_WAZA)
+        _check(skill.casefold() not in ("none", "invalid", "max"))
+        moves.append(skill)
+    reader.finish()
+    return moves
+
+
+def _pal_details(src, fields, row, curve):
+    # A damaged or unknown optional field disables only the corresponding edit.
+    row.update(sex=None, exp=None, levelMax=None, nickEditable=False,
+               actives=[], learned=[], requiredActives=[], activeEditable=False)
+    try:
+        _field(fields, "Gender", "EnumProperty", "EPalGenderType")
+        row["sex"] = _SEX.get(_string(src, fields, "Gender", "EnumProperty"))
+    except ValueError:
+        pass
+    try:
+        if "FilteredNickName" in fields:
+            _check(_string(src, fields, "FilteredNickName", "StrProperty") == row["nick"])
+        if "LastNickNameModifierPlayerUid" in fields:
+            _guid(src, fields, "LastNickNameModifierPlayerUid")
+        row["nickEditable"] = row["editable"]
+    except ValueError:
+        pass
+    try:
+        moves = _moves(src, fields, "EquipWaza")
+        mastered = _moves(src, fields, "MasteredWaza")
+        row["actives"] = moves
+        # MasteredWaza is sparse and can overlap EquipWaza. Do not promote a
+        # move into it or remove the only on-disk reference to that move.
+        row["learned"] = list(dict.fromkeys(moves + mastered))
+        row["requiredActives"] = [move for move in moves if move not in mastered]
+        row["activeEditable"] = (row["editable"] and 1 <= len(moves) <= 3
+                                 and len({m.casefold() for m in moves}) == len(moves))
+    except ValueError:
+        pass
+    try:
+        if "Exp" in fields:
+            tag = _field(fields, "Exp", "Int64Property")
+            _check(tag.size == 8)
+            xp, = struct.unpack_from("<q", src, tag.data)
+        else:
+            xp = 0
+        lv = row["level"]
+        _check(0 <= xp < 2**53)
+        row["exp"] = xp
+        if row["editable"] and curve and 1 <= lv < len(curve):
+            upper = curve[lv + 1] - 1 if lv + 1 < len(curve) else curve[lv]
+            if curve[lv] <= xp <= upper:
+                row["levelMax"] = len(curve) - 1
+    except ValueError:
+        pass
+    for key, name in _RANKS.items():
+        row[key] = None
+        if not curve:
+            # Unknown revisions have no verified default for an omitted rank.
+            continue
+        try:
+            base = 1 if key == "stars" else 0
+            value = _byte(src, fields, name, base) - base
+            if 0 <= value <= (4 if base else 20):
+                row[key] = value
+        except ValueError:
+            pass
+
+
 def _only_known_refs(src, host, token):
     # The character map, storage slot and guild are the three known references.
     instance = bytes.fromhex(token[4:])
@@ -445,7 +560,9 @@ def _chests(src, world, group):
 class _Snapshot:
     def __init__(self, src, host):
         self.src = src
-        self.root = _root(src)
+        header = _root_fields(src)
+        self.root = _field(header, "worldSaveData", "StructProperty")
+        self.curve = _growth_curve(src, header)
         player_tag = _root(host, True)
         _check(self.root.inner == "PalWorldSaveData" and player_tag.inner == "PalWorldPlayerSaveData")
         self.world = self.root.reader(src).properties(exact=True)
@@ -511,6 +628,7 @@ class _Snapshot:
                    "level": _byte(src, fields, "Level", 1),
                    "passives": _passives(src, fields), "cloneable": False}
             row["editable"] = _editable_pal(src, fields, row["id"], row["passives"])
+            _pal_details(src, fields, row, self.curve)
             for field, name in _TALENTS.items():
                 row[field] = _byte(src, fields, name)
             self.pals[token] = (row, fields, record["SaveParameter"], value["RawData"])
@@ -661,31 +779,104 @@ def _amount(value, item_id):
     return value
 
 
+def _nickname(value):
+    _check(type(value) is str and value == value.strip() and len(value) <= 14
+           and all(unicodedata.category(c) not in {"Cc", "Cs", "Zl", "Zp"} for c in value),
+           "昵称不能有控制字符或首尾空白，最长 14 个字符")
+    if not value:
+        return None
+    if value.isascii():
+        return _name(value)
+    # A negative FString length counts UTF-16 code units, including the NUL.
+    encoded = value.encode("utf-16-le")
+    _check(len(encoded) <= 28, "昵称最长 14 个 UTF-16 单位")
+    return _INT.pack(-(len(encoded) // 2 + 1)) + encoded + bytes(2)
+
+
+_PAL_ORDER = ("Level", *_RANKS.values(), "Exp", "IsRarePal", "NickName", "FilteredNickName",
+              "EquipWaza", "MasteredWaza", "Hp", "Talent_HP", "Talent_Shot", "Talent_Defense",
+              "PassiveSkillList", "OwnedTime", "OwnerPlayerUId", "SlotId", "LastNickNameModifierPlayerUid",
+              "FriendshipPoint")
+
+
 def _edit_pal(snapshot, patches, token, values, skills):
     row, fields, parameter, raw = snapshot.pals[token]
     _check(row["editable"], "未确认的角色、导入角色或异常词条仅支持查看")
-    _check(values.keys() <= _TALENTS.keys() | {"passives"}, "帕鲁修改字段无效")
+    _check(values.keys() <= _TALENTS.keys() | _RANKS.keys() | {"nick", "level", "actives", "passives"},
+           "帕鲁修改字段无效")
+    sizes = (parameter.size_pos, raw.data, raw.size_pos,
+             snapshot.world["CharacterSaveParameterMap"].size_pos, snapshot.root.size_pos)
+    additions = {}
+
+    def field(name, kind, data, inner=b""):
+        tag = fields.get(name)
+        if data is None:
+            if tag:
+                patches.replace(tag.start, tag.end, b"", *sizes)
+        elif tag:
+            _check(tag.kind == kind)
+            patches.replace(tag.data, tag.end, data, tag.size_pos, *sizes)
+        else:
+            additions[name] = (_name(name) + _name(kind) + _INT.pack(len(data)) + bytes(4)
+                               + inner + b"\0" + data)
+
+    if "nick" in values:
+        _check(row["nickEditable"], "该角色的昵称无法安全修改")
+        nick = _nickname(values["nick"])
+        if values["nick"] != row["nick"]:
+            field("NickName", "StrProperty", nick)
+            field("FilteredNickName", "StrProperty", nick)
+            field("LastNickNameModifierPlayerUid", "StructProperty", _HOST, _name("Guid") + bytes(16))
+    if "level" in values:
+        lv = values["level"]
+        _check(row["levelMax"] and type(lv) is int and 1 <= lv <= row["levelMax"],
+               "当前存档等级或经验不受支持，或新等级超出范围")
+        if lv != row["level"]:
+            # Default level 1 / XP 0 are omitted by the game. Changing a level
+            # places the Pal at its minimum XP without modifying learned moves.
+            field("Level", "ByteProperty", bytes([lv]) if lv > 1 else None, _NONE)
+            field("Exp", "Int64Property", struct.pack("<q", snapshot.curve[lv]) if lv > 1 else None)
+    for key, name in _RANKS.items():
+        if key in values:
+            value = values[key]
+            base = 1 if key == "stars" else 0
+            _check(row[key] is not None and type(value) is int and 0 <= value <= (4 if base else 20),
+                   "浓缩星级须在 0 到 4 之间，灵魂强化须在 0 到 20 之间")
+            if row[key] != value:
+                field(name, "ByteProperty", bytes([value + base]) if value else None, _NONE)
+    if "actives" in values:
+        names = values["actives"]
+        _check(row["activeEditable"] and isinstance(names, list) and 1 <= len(names) <= 3
+               and all(type(name) is str and name in row["learned"] for name in names)
+               and len({name.casefold() for name in names}) == len(names),
+               "只可装备本帕鲁已有的 1 到 3 个主动技能，且不能重复")
+        _check(set(row["requiredActives"]).issubset(names),
+               "没有独立学习记录的主动技能可以换位，不能卸下")
+        if names != row["actives"]:
+            data = _INT.pack(len(names)) + b"".join(_name(_WAZA + name) for name in names)
+            field("EquipWaza", "ArrayProperty", data, _name("EnumProperty"))
     for key, name in _TALENTS.items():
         if key in values:
             value = values[key]
             _check(name in fields and type(value) is int and 0 <= value <= 100,
                    "个体值字段必须存在，且为 0 到 100 的整数")
             patches.replace(fields[name].data, fields[name].end, bytes([value]))
-    if "passives" not in values or values["passives"] == row["passives"]:
-        return
-    names = values["passives"]
-    _check(_valid_passives(names) and all(name == "None" or name in skills for name in names),
-           "仅支持可编辑帕鲁已拥有的词条，最多 4 格且非空词条不能重复")
-    data = _INT.pack(len(names)) + b"".join(_name(name) for name in names)
-    sizes = (parameter.size_pos, raw.data, raw.size_pos,
-             snapshot.world["CharacterSaveParameterMap"].size_pos, snapshot.root.size_pos)
-    if "PassiveSkillList" in fields:
-        tag = fields["PassiveSkillList"]
-        patches.replace(tag.data, tag.end, data, tag.size_pos, *sizes)
-    else:
-        pos = parameter.end - len(_NONE)
-        _check(snapshot.src[pos:parameter.end] == _NONE)
-        patches.replace(pos, pos, _array_tag("PassiveSkillList", "NameProperty", data), *sizes)
+    if "passives" in values and values["passives"] != row["passives"]:
+        names = values["passives"]
+        _check(_valid_passives(names) and all(name == "None" or name in skills for name in names),
+               "仅支持可编辑帕鲁已拥有的词条，最多 4 格且非空词条不能重复")
+        data = _INT.pack(len(names)) + b"".join(_name(name) for name in names)
+        field("PassiveSkillList", "ArrayProperty", data, _name("NameProperty"))
+
+    if additions:
+        end = parameter.end - len(_NONE)
+        _check(snapshot.src[end:parameter.end] == _NONE)
+        # Keep the game's field order even when several omitted defaults are
+        # materialised together. Preserve all unrelated properties verbatim.
+        for i, name in enumerate(_PAL_ORDER):
+            if name in additions:
+                pos = next((fields[n].start for n in _PAL_ORDER[i+1:] if n in fields), end)
+                patches.replace(pos, pos, additions[name], *sizes)
 
 
 def _clone(snapshot, patches, host, tokens, seed):
@@ -778,6 +969,14 @@ def apply(level: bytes, host: bytes, changes: dict, seed: str | None = None) -> 
             continue
         if token in snapshot.pals:
             row = check.pals[token][0]
+            original = snapshot.pals[token][0]
+            _check(set(row["learned"]) == set(original["learned"]), "帕鲁主动技能回读不一致")
+            if "level" in values and values["level"] != original["level"]:
+                _check(row["exp"] == snapshot.curve[values["level"]], "帕鲁等级与累计经验不匹配")
+            if "nick" in values and values["nick"] != original["nick"]:
+                _check(row["nickEditable"] and
+                       _guid(result, check.pals[token][1], "LastNickNameModifierPlayerUid") == _HOST,
+                       "帕鲁昵称回读失败")
         else:
             key = token.replace("empty:", "item:", 1)
             _check(key in check.items, "修改后找不到指定物品")

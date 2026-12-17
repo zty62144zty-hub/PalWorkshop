@@ -50,12 +50,13 @@ def array(name, kind, rows):
     return tag(name, "Array", i(len(rows)) + inner, text("StructProperty"))
 
 
-def gvas(player, data):
+def gvas(player, data, revision=None):
     kind = "PalWorldPlayer" if player else "PalWorld"
     header = (b"GVAS" + i(3) + i(522) + i(1008) + bytes(10) + text("Engine")
               + i(3) + i(0) + text("/Script/Pal." + kind + "SaveGame"))
     root = obj("SaveData" if player else "worldSaveData", kind + "SaveData", data)
-    return header + root + END + i(0)
+    metadata = b"" if revision is None else tag("Version", "Int", i(100)) + tag("Revision", "Int", i(revision))
+    return header + metadata + root + END + i(0)
 
 
 def individual(player, instance):
@@ -92,7 +93,7 @@ def chest(builder, locked):
 
 def world(*, owner=HOST, builder=HOST, locked=False, index=0, duplicate=False,
           storage=False, extra_reference=False, species="SheepBall", imported=None,
-          passives=("TestSkill", "SecondSkill")):
+          passives=("TestSkill", "SecondSkill"), revision=None, profile=None):
     bag = [item(0, 3, "Wood"), item(0 if duplicate else 3, 4, "Stone", dynamic=True)]
     items = mapping("ItemContainerSaveData", [
         (guid("ID", uid) + END, tag("SlotNum", "Int", i(capacity)) + array("Slots", "PalItemSlotSaveData", stack))
@@ -106,8 +107,10 @@ def world(*, owner=HOST, builder=HOST, locked=False, index=0, duplicate=False,
          + tag("SlotNum", "Int", i(2)) + array("Slots", "PalCharacterSlotSaveData", [slot]))
     ])
     nickname = "测试帕鲁"
+    if profile is None:
+        profile = tag("NickName", "Str", i(-len(nickname) - 1) + nickname.encode("utf-16-le") + bytes(2))
     pal = (guid("OwnerPlayerUId", owner) + tag("CharacterID", "Name", text(species))
-           + tag("NickName", "Str", i(-len(nickname) - 1) + nickname.encode("utf-16-le") + bytes(2))
+           + profile
            + obj("SlotId", "PalCharacterSlotId", container("ContainerId", PARTY) + tag("SlotIndex", "Int", i(index)))
            + tag("Talent_HP", "Byte", b"\x28", END)
            + tag("Talent_Shot", "Byte", b"\x14", END)
@@ -132,7 +135,160 @@ def world(*, owner=HOST, builder=HOST, locked=False, index=0, duplicate=False,
     ])
     objects = array("MapObjectSaveData", "PalMapObjectSaveData", [chest(builder, locked)])
     future = blob(PAL if extra_reference else b"untouched", "FutureData")
-    return gvas(False, characters + party + objects + items + guild + future)
+    return gvas(False, characters + party + objects + items + guild + future, revision)
+
+
+def moves(name, *skills):
+    payload = i(len(skills)) + b"".join(text("EPalWazaID::" + skill) for skill in skills)
+    return tag(name, "Array", payload, text("EnumProperty"))
+
+
+class TestPalProfile(unittest.TestCase):
+    def setUp(self):
+        self.host = player()
+        self.key = "pal:" + PAL.hex()
+        self.src = world(revision=106683, profile=(
+            tag("Gender", "Enum", text("EPalGenderType::Female"), text("EPalGenderType"))
+            + moves("EquipWaza", "AirCanon", "WindCutter")
+            + moves("MasteredWaza", "WindCutter", "MudShot")
+            + guid("LastNickNameModifierPlayerUid", HOST)))
+
+    def read(self, src):
+        return level.inspect(src, self.host)["pals"][0]
+
+    def edit(self, src, **values):
+        return level.apply(src, self.host, {self.key: values})
+
+    def test_nickname_unicode_and_clear(self):
+        self.assertEqual(self.read(self.src)["sex"], "F")
+        src = self.src
+        for nick in ("桃桃🍑", "Peach", "棉" * 14):
+            src = self.edit(src, nick=nick)
+            self.assertEqual(self.read(src)["nick"], nick)
+            data = (text(nick) if nick.isascii() else
+                    i(-1 - len(nick.encode("utf-16-le")) // 2) + nick.encode("utf-16-le") + bytes(2))
+            for name in ("NickName", "FilteredNickName"):
+                self.assertIn(tag(name, "Str", data), src)
+        self.assertEqual(self.edit(src, nick=""), self.src)
+        for nick in (123, "a\0b", "x\ny", "a" * 15, "🍑" * 8, " "):
+            with self.assertRaises(ValueError):
+                self.edit(src, nick=nick)
+        alt = world(profile=tag("Gender", "Enum", text("EPalGenderType::Male"), text("EPalGenderType"))
+                    + guid("LastNickNameModifierPlayerUid", FOREIGN))
+        self.assertEqual(self.read(alt)["sex"], "M")
+        self.assertIn(guid("LastNickNameModifierPlayerUid", HOST), self.edit(alt, nick="团团"))
+        self.assertIsNone(self.read(world())["sex"])
+
+    def test_xp_revision_and_boundaries(self):
+        for revision, cap, xp65 in ((106683, 80, 41376365), (90464, 65, 32706331)):
+            src = world(revision=revision, profile=b"")
+            self.assertEqual(self.read(src)["levelMax"], cap)
+            for target, xp in ((2, 25), (31, 81458), (60, 16625481), (65, xp65)):
+                out = self.edit(src, level=target)
+                self.assertEqual(self.read(out)["exp"], xp)
+                self.assertIn(tag("Exp", "Int64", struct.pack("<q", xp)), out)
+                self.assertEqual(self.edit(out, level=1), src)
+            with self.assertRaises(ValueError):
+                self.edit(src, level=cap + 1)
+        self.assertEqual(self.read(self.edit(self.src, level=80))["exp"], 144829235)
+        existing = tag("Level", "Byte", b"\x02", END) + tag("Exp", "Int64", struct.pack("<q", 45))
+        valid = world(revision=106683, profile=existing)
+        self.assertEqual(self.edit(valid, level=2), valid)
+        mismatch = world(revision=106683, profile=existing.replace(struct.pack("<q", 45), struct.pack("<q", 56)))
+        for src in (mismatch, world(revision=999999)):
+            self.assertIsNone(self.read(src)["levelMax"])
+            with self.assertRaises(ValueError):
+                self.edit(src, level=30)
+        for change in (dict(level=False), dict(level=0), dict(exp=99), dict(sex="M")):
+            with self.assertRaises(ValueError):
+                self.edit(self.src, **change)
+
+    def test_active_skills_only_from_this_pal(self):
+        row = self.read(self.src)
+        self.assertTrue(row["activeEditable"])
+        self.assertEqual(row["actives"], ["AirCanon", "WindCutter"])
+        self.assertEqual(row["learned"], ["AirCanon", "WindCutter", "MudShot"])
+        self.assertEqual(row["requiredActives"], ["AirCanon"])
+        changed = self.edit(self.src, actives=["MudShot", "WindCutter", "AirCanon"])
+        self.assertIn(moves("MasteredWaza", "WindCutter", "MudShot"), changed)
+        self.assertEqual(self.edit(changed, actives=row["actives"]), self.src)
+        for invalid in ([], ["Other"], ["AirCanon", "AirCanon"], ["MudShot"] * 4, ["None"], [2],
+                        ["MudShot"], ["WindCutter", "MudShot"]):
+            with self.assertRaises(ValueError):
+                self.edit(self.src, actives=invalid)
+
+    def test_level_cap_only_accepts_the_exact_xp_for_its_revision(self):
+        for revision, cap, threshold, invalid in (
+            (90464, 65, 32706331, [41376365, 144829235]),
+            (106683, 80, 144829235, [90000000000000, 2**53 - 1]),
+        ):
+            for xp in (threshold, threshold - 1, threshold + 1, *invalid):
+                with self.subTest(revision=revision, xp=xp):
+                    profile = (tag("Level", "Byte", bytes([cap]), END)
+                               + tag("Exp", "Int64", struct.pack("<q", xp)))
+                    src = world(revision=revision, profile=profile)
+                    row = self.read(src)
+                    self.assertEqual(row["exp"], xp)
+                    if xp == threshold:
+                        self.assertEqual(row["levelMax"], cap)
+                        self.assertEqual(self.read(self.edit(src, level=2))["exp"], 25)
+                    else:
+                        self.assertIsNone(row["levelMax"])
+                        with self.assertRaises(ValueError):
+                            self.edit(src, level=2)
+                        changed = self.edit(src, hp=71)
+                        self.assertEqual(self.read(changed)["hp"], 71)
+                        self.assertIn(profile, changed)
+
+    def test_only_independently_recorded_moves_can_be_unequipped(self):
+        before = self.read(self.src)
+        for selection in (["AirCanon"], ["MudShot", "AirCanon"]):
+            changed = self.edit(self.src, actives=selection)
+            after = self.read(changed)
+            self.assertEqual(after["actives"], selection)
+            self.assertEqual(after["requiredActives"], ["AirCanon"])
+            self.assertCountEqual(after["learned"], before["learned"])
+            self.assertIn(moves("MasteredWaza", "WindCutter", "MudShot"), changed)
+            self.assertEqual(self.edit(changed, actives=before["actives"]), self.src)
+
+    def test_equipped_only_skills_can_be_reordered_but_not_dropped(self):
+        equipped = ["AirCanon", "MudShot", "WindCutter"]
+        src = world(profile=moves("EquipWaza", *equipped))
+        self.assertEqual(self.read(src)["requiredActives"], equipped)
+        changed = self.edit(src, actives=equipped[::-1])
+        self.assertCountEqual(self.read(changed)["learned"], equipped)
+        self.assertNotIn(text("MasteredWaza"), changed)
+        self.assertEqual(self.edit(changed, actives=equipped), src)
+        with self.assertRaises(ValueError):
+            self.edit(changed, actives=equipped[1:])
+
+    def test_mixed_profile_writes_are_reversible(self):
+        values = dict(level=80, nick="桃桃", stars=4, soulHp=20, soulAttack=15, soulDefense=9, soulWork=6,
+                      hp=90, attack=80, actives=["WindCutter", "AirCanon"], passives=["None", "TestSkill", "SecondSkill"])
+        out = self.edit(self.src, **values)
+        self.assertIn(tag("Rank", "Byte", b"\x05", END), out)
+        self.assertIn(tag("Rank_CraftSpeed", "Byte", b"\x06", END), out)
+        initial = self.read(self.src)
+        self.assertEqual(self.edit(out, **{k: initial[k] for k in values}), self.src)
+        for key, value in (("stars", -1), ("stars", 5), ("soulWork", 21), ("soulHp", False),
+                           ("soulAttack", 1.5), ("soulDefense", -1)):
+            with self.assertRaises(ValueError):
+                self.edit(self.src, **{key: value})
+        for change in (dict(nick="桃桃"), dict(stars=2), dict(soulWork=10), dict(level=10),
+                       dict(actives=["AirCanon"])):
+            with self.assertRaises(ValueError):
+                self.edit(world(revision=106683, imported=True), **change)
+
+    def test_unknown_revision_does_not_enable_partial_rank_writes(self):
+        profile = tag("Rank", "Byte", bytes([5]), END) + tag("Rank_Attack", "Byte", bytes([6]), END)
+        for revision in (None, 999999):
+            src = world(revision=revision, profile=profile)
+            row = self.read(src)
+            for key in ("stars", "soulAttack", "soulHp", "soulDefense", "soulWork"):
+                self.assertIsNone(row[key])
+                with self.assertRaises(ValueError):
+                    self.edit(src, **{key: 0})
+            self.assertIn(profile, self.edit(src, hp=85))
 
 
 class TestLevel(unittest.TestCase):

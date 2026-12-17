@@ -15,7 +15,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "out"
-VERSION = "0.9.0-rc.2"
+VERSION = "0.9.0-rc.3"
 NAME = f"PalWorkshop-{VERSION}-win-x64"
 WHEEL = "pyooz-0.0.8-cp38-abi3-win_amd64.whl"
 SOURCE = "pyooz-0.0.8.tar.gz"
@@ -141,7 +141,7 @@ def application(payload):
         if VERSION not in (ROOT / file).read_text(encoding="utf-8"):
             raise ValueError(f"Version mismatch: {file}")
     native = [ROOT / "native" / file for file in ("Program.cs", "Setup.cs", "peach.ico")]
-    tests = sorted((ROOT / "tests").glob("test_*.py")) + [ROOT / "tests/test_web.cjs"]
+    tests = sorted((ROOT / "tests").glob("test_*.py")) + sorted((ROOT / "tests").glob("test_*.cjs"))
     write_zip(payload / "sources" / f"PalWorkshop-{VERSION}-src.zip",
               files + native + tests + [ROOT / "build.py"], ROOT)
 

@@ -11,8 +11,8 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("帕鲁工坊")]
-[assembly: AssemblyVersion("0.9.0.2")]
-[assembly: AssemblyInformationalVersion("0.9.0-rc.2")]
+[assembly: AssemblyVersion("0.9.0.3")]
+[assembly: AssemblyInformationalVersion("0.9.0-rc.3")]
 
 sealed class Workshop : Form {
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -37,7 +37,7 @@ sealed class Workshop : Form {
         }
     }
     Workshop() {
-        Text = "帕鲁工坊  ·  Windows Steam  /  0.9.0 RC2";
+        Text = "帕鲁工坊  ·  Windows Steam  /  0.9.0 RC3";
         BackColor = Color.FromArgb(255,230,241);
         StartPosition = FormStartPosition.CenterScreen;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);

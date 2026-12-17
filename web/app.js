@@ -10,7 +10,7 @@ const panel=(icon,title,body,extra='',cls='')=>`<section class="panel ${cls}"><d
 const empty=text=>`<div class="empty">${I("cat",44)}<p>${html(text)}</p></div>`
 const labels={bag:'随身背包',key:'特殊道具',box:'据点仓储',food:'饲料袋',storage:'终端',party:'队伍'}
 const loc=r=>`${labels[r.container]}${r.box?' '+r.box+' 号箱':''} · 第 ${r.slot} 格`
-const pages=[['home','control','控制台'],['items','bag','背包与仓储'],['pals','edit','帕鲁编辑'],['rates','settings','世界设置'],['backup','save','备份恢复']]
+const pages=[['home','control','控制台'],['items','bag','背包与仓储'],['pals','edit','帕鲁编辑'],['breed','love','配种助手'],['rates','settings','世界设置'],['backup','save','备份恢复']]
 const bridge=window.chrome?.webview, pending=new Map()
 let rid=0, timer, blocked=false, world, data, worlds=[], db, version, view='home', field={}, changes={}, group='', q='', tab='bag', page=0, active='', filter='all', drawn=[], afterConfirm
 const cache=new Map(), itemIds=new Map(), palIds=new Map()
@@ -73,15 +73,19 @@ async function icons(){
   nodes.forEach(paint)
   if(!missing.size)continue
   try{
-   const result=await rpc('icons',{ids:[...missing].slice(0,32),pal})
-   missing.forEach(k=>cache.set(Number(pal)+k,result[k]||null))
+   const queue=[...missing]
+   while(queue.length && nodes.some(n=>n.isConnected)){
+    const ids=queue.splice(0,32)
+    const result=await rpc('icons',{ids,pal})
+    ids.forEach(k=>cache.set(Number(pal)+k,result[k]||null))
+   }
    nodes.filter(n=>n.isConnected).forEach(paint)
    if(cache.size>360)for(const key of [...cache.keys()].slice(0,100))cache.delete(key)
   }catch{}
  }
 }
 function header(){
- $('#header').innerHTML=`${btn('home','<img src="peach-mark.svg" alt="">帕鲁工坊','logo')}<nav>${pages.map(([v,icon,title])=>btn(v,I(icon,23)+title,v===view?'active':'',!['home','backup'].includes(v)&&!data)).join('')}</nav>${btn('theme',I('heart',18)+(classic?'桃桃像素':'经典 UI'),'tiny')}${btn('preview',I('box',22)+`预览改动${count()?' · '+count():''}`,'mint',!count())}`
+ $('#header').innerHTML=`${btn('home','<img src="peach-mark.svg" alt="">帕鲁工坊','logo')}<nav>${pages.map(([v,icon,title])=>btn(v,I(icon,23)+title,v===view?'active':'',!['home','backup','breed'].includes(v)&&!data)).join('')}</nav>${btn('theme',I('heart',18)+(classic?'桃桃像素':'经典 UI'),'tiny')}${btn('preview',I('box',22)+`预览改动${count()?' · '+count():''}`,'mint',!count())}`
 }
 const badge=()=>`<select id="world" aria-label="选择世界">${worlds.map(w=>option(w.key,w.name+' · '+w.suffix,world?.key)).join('')}</select>`
 function home(){
@@ -117,8 +121,6 @@ function backups(){
  return `<div class="split">${panel('save',heading,`<div class="gap">${rescueNotice()}${head}${rescue?.error?`<div class="warn wrap">${html(rescue.error)}</div>`:''}${message}${list||empty('未找到该世界的历史备份。')}</div>`,world?badge():'')}<div class="stack detail">${panel('layers','恢复范围',`<div class="gap"><b>${advice}</b><p>还原点覆盖世界、房主角色、已有的世界选项和世界元数据。其他玩家的独立角色、游戏自动备份和 Steam 云端记录不在范围内。</p><div class="warn">请完全退出游戏，等待云同步完成并关闭其他编辑器。合作世界建议额外备份整个存档目录。</div>${btn('folder','打开备份目录','mint')}${btn('exports','打开救援导出目录')}</div>`)}${heroCat}</div></div>`
 }
 function source(){
- const pal=view==='pals'
- if(pal)return data.pals.filter(r=>tab==='all'||(tab==='clone'?r.cloneable:r.container===tab))
  if(tab==='catalog'||tab==='special')return Object.keys(db.items).filter(id=>(db.items[id].group==='特殊道具')===(tab==='special')).map(id=>({key:'new:'+id,id,container:tab==='special'?'key':'bag',isNew:true}))
  return data.items.filter(r=>tab==='bag'?['bag','food','key'].includes(r.container):r.container==='box')
 }
@@ -134,17 +136,18 @@ function availability(r){
 }
 function usable(r){return !availability(r)}
 function grid(){
- const pal=view==='pals', list=source()
- const choices=pal?[['all','全部帕鲁'],['party','同行队伍'],['storage','终端'],['clone','添加帕鲁']]:[['bag','已有物品'],['box','据点仓储'],['catalog','添加物品'],['special','特殊道具']]
- const opts=[...new Set(list.map(r=>{let o=info(r.id,pal);return pal?o.element:o.group}).filter(Boolean))]
+ const list=source()
+ const choices=[['bag','已有物品'],['box','据点仓储'],['catalog','添加物品'],['special','特殊道具']]
+ const opts=[...new Set(list.map(r=>{return info(r.id).group}).filter(Boolean))]
  const tabs=choices.map(([k,t])=>btn('tab:'+k,t,' '+(tab===k?'on':''))).join('')
- const tools=`<div class="flex tools"><input id="q" class="grow" type="search" aria-label="搜索" placeholder="搜索名称、拼音或 ID" value="${html(q)}"><select id="group">${option('',pal?'全部属性':'全部分类',group)+opts.map(k=>option(k,k,group)).join('')}</select>${pal?'':`<select id="filter">${option('all','全部条目',filter)}${option('edit',tab==='catalog'||tab==='special'?'仅可添加':'仅可调整',filter)}</select>`}</div>`
- return `<div class="split">${panel(pal?'edit':'bag',pal?'帕鲁编辑':'背包与仓储',`<div class="tabs">${tabs}</div>${tools}<div id="results"></div>`,badge())}<div id="detail" class="stack detail"></div></div>`
+ const tools=`<div class="flex tools"><input id="q" class="grow" type="search" aria-label="搜索" placeholder="搜索名称、拼音或 ID" value="${html(q)}"><select id="group">${option('','全部分类',group)+opts.map(k=>option(k,k,group)).join('')}</select><select id="filter">${option('all','全部条目',filter)}${option('edit',tab==='catalog'||tab==='special'?'仅可添加':'仅可调整',filter)}</select></div>`
+ return `<div class="split">${panel('bag','背包与仓储',`<div class="tabs">${tabs}</div>${tools}<div id="results"></div>`,badge())}<div id="detail" class="stack detail"></div></div>`
 }
 function cards(){
- const pal=view==='pals', list=source().filter(r=>{
-  const o=info(r.id,pal)
-  return (!group||(pal?o.element:o.group)===group)&&(filter==='all'||usable(r))&&[r.id,o.name,o.en,o.py,r.nick,o.sub,o.no,...(r.passives||[])].join(' ').toLowerCase().includes(q.trim().toLowerCase())
+ if(view==='pals')return palCards()
+ const list=source().filter(r=>{
+  const o=info(r.id)
+  return (!group||o.group===group)&&(filter==='all'||usable(r))&&[r.id,o.name,o.en,o.py,o.sub,o.no].join(' ').toLowerCase().includes(q.trim().toLowerCase())
  })
  const max=Math.max(1,Math.ceil(list.length/size))
  page=Math.min(max-1,Math.max(0,page))
@@ -152,34 +155,35 @@ function cards(){
  const selected=drawn.find(r=>r.key===active)||drawn[0]
  active=selected?.key||''
  const cells=drawn.map((r,i)=>{
-  const o=info(r.id,pal), name=r.nick||o.name||r.id, change=changes[r.key]
-  const label=pal?`Lv.${r.level||1}`:r.isNew?(o.sub||''):('×'+(change?.count??r.count))
-  const footer=pal?(tab==='clone'?'复制到终端':labels[r.container]+' · '+r.slot+(r.editable?'':' · 只读')):r.isNew?(availability(r)||'＋ 添加'):(r.editable?'调整数量':labels[r.container]+' · 只读')
-  return `<button data-act="pick:${i}" title="${html(name)}" class="cell ${active===r.key?'chosen':''}">${pic(r.id,pal)}<span class="amount">${html(label)}</span>${change?'<span class="flag">已改</span>':''}<span class="title">${html(name)}</span><span class="action ${(pal?r.editable:usable(r))?'mint':''}">${footer}</span></button>`
+  const o=info(r.id), name=o.name||r.id, change=changes[r.key]
+  const label=r.isNew?(o.sub||''):('×'+(change?.count??r.count))
+  const footer=r.isNew?(availability(r)||'＋ 添加'):(r.editable?'调整数量':labels[r.container]+' · 只读')
+  return `<button data-act="pick:${i}" title="${html(name)}" class="cell ${active===r.key?'chosen':''}">${pic(r.id)}<span class="amount">${html(label)}</span>${change?'<span class="flag">已改</span>':''}<span class="title">${html(name)}</span><span class="action ${usable(r)?'mint':''}">${footer}</span></button>`
  }).join('')
  $('#results').innerHTML=`<div class="flex pages"><b class="grow">共 <span class="ink">${list.length.toLocaleString()}</span> 项　${I('heart',16)} ${I('heart',16)} ${I('heart',16)}</b>${btn('prev','〈','',!page)}<span class="number">${page+1} / ${max}</span>${btn('next','〉','',page+1===max)}</div>${cells?`<div class="grid">${cells}</div>`:empty(tab==='box'?'只显示可核实归属的普通储物箱。':tab==='clone'?'没有可安全复制的自有终端帕鲁。':'当前筛选下没有结果。')}`
- $('#detail').innerHTML=(selected?details(selected,pal):'')+(pal?'':heroCat)
+ $('#detail').innerHTML=(selected?details(selected):'')+heroCat
  icons()
 }
 function lines(){
  const row=(t,v,key)=>`<div class="flex row"><div class="grow wrap"><b>${html(t)}</b><br><small>${html(v)}</small></div>${btn('undo:'+key,'撤销','tiny')}</div>`
  return `<div class="gap scroll">${Object.entries(field).map(([key,v])=>{const f=data.fields.find(f=>f.key===key);return row(f.label,`${f.value} → ${v}`,key)}).join('')}${Object.entries(changes).map(([key,p])=>{
   const pal=data.pals.find(v=>v.key===key), item=data.items.find(v=>v.key===key), slot=data.empty.find(v=>v.key===key)
-  const name=pal?(pal.nick||info(pal.id,true).name||pal.id):info((item||p).id).name||(item||p).id
-  const line=pal?p.clone?'复制 1 只到终端空位':Object.entries(p).map(([k,v])=>`${({hp:'生命',attack:'攻击',defense:'防御',passives:'被动'})[k]} ${pal[k]||'–'} → ${v}`).join(' · '):item?`${item.count} → ${p.count}`:`新增 ×${p.count}`
+  const name=pal?petName(pal):info((item||p).id).name||(item||p).id
+  const line=pal?describePetChanges(pal,p):item?`${item.count} → ${p.count}`:`新增 ×${p.count}`
   return row(name,`${loc(pal||item||slot)} · ${line}`,key)
  }).join('')}</div>`
 }
 function render(){
  header()
- $('#main').innerHTML=({home,items:grid,pals:grid,rates,backup:backups})[view]()
+ $('#main').innerHTML=({home,items:grid,pals:palDesk,breed:breedDesk,rates,backup:backups})[view]()
  if(['items','pals'].includes(view))cards()
+ if(view==='breed')showPairs()
 }
 function resetFilter(){
  group='';q='';filter='all';page=0;active=''
 }
 function goto(v){
- view=data||v==='backup'?v:'home'
+ view=data||v==='backup'||v==='breed'?v:'home'
  resetFilter();tab=view==='items'?'bag':'all';render()
  window.scrollTo(0,0)
 }
@@ -203,6 +207,7 @@ async function scan(prefer){
  await selectWorld(worlds.find(w=>w.key===prefer)||worlds.find(w=>w.host&&!w.archived)||worlds[0])
 }
 function preview(){
+ if(petPending()){popup('当前帕鲁还有未暂存的输入，请先暂存或还原输入。');return}
  const invalid=$('[data-field][aria-invalid="true"]')
  if(invalid){invalid.focus();invalid.reportValidity();return}
  if(!count()){popup('还没有待写入的改动');return}
@@ -230,6 +235,10 @@ function number(input){
 }
 async function action(cmd){
  const ix=cmd.indexOf(':'), k=ix<0?'':cmd.slice(ix+1), op=ix<0?cmd:cmd.slice(0,ix)
+ const leave=pages.some(([v])=>v===op)||['mateFor','tab','pick','prev','next','undo','world','petTemplate'].includes(op)||(op==='petFavorite'&&tab==='stars')
+ if(leave&&petPending())return confirmPetLeave(()=>action(cmd))
+ if(op.startsWith('pet'))return petAction(op,k)
+ if(op.startsWith('mate'))return mateAction(op,k)
  if(op==='backup'&&!data&&!rescue&&worlds.length)return rescueWorld(worlds[0])
  if(pages.some(([id])=>id===op))return goto(op)
  const r=drawn.find(x=>x.key===active)
@@ -252,25 +261,8 @@ async function action(cmd){
   else changes[r.key]={count:n}
   header();cards();popup('已暂存，点击「预览改动」核对后写入');break
  }
- case 'palSave':{
-  if(!r?.editable)throw Error('此角色仅供查看')
-  const p={}
-  for(const input of document.querySelectorAll('[data-iv]')){
-   const name=input.dataset.iv
-   if(input.valueAsNumber!==r[name])p[name]=number(input)
-  }
-  const values=[...document.querySelectorAll('.skill')].map(v=>v.value||'None')
-  const passiveAt=i=>r.passives[i]||'None'
-  if(values.some((v,i)=>v!==passiveAt(i))){
-   const actual=values.filter(v=>v!=='None').map(v=>v.toLowerCase())
-   if(new Set(actual).size!==actual.length)throw Error('词条不能重复')
-   while(values.length&&values.at(-1)==='None'&&values.length>r.passives.length)values.pop()
-   p.passives=actual.length?values:[]
-  }
-  if(Object.keys(p).length)changes[r.key]=p;else delete changes[r.key]
-  header();cards();popup(changes[r.key]?'已更新待写入改动':'与原始属性一致，未加入改动');break
- }
- case 'clone':changes[r.key]={clone:true};header();cards();popup('已加入待写入改动');break
+ case 'palSave':return stagePet(r)
+ case 'clone':petTicks.delete(r.key);changes[r.key]={clone:true};header();cards();popup('已加入待写入改动');break
  case 'undo':$('#modal').close();delete changes[k];delete field[k];render();break
  case 'clear':return guard(()=>{changes={};field={};render()})
  case 'preview':return preview()
@@ -323,7 +315,14 @@ function updateField(node){
 }
 document.addEventListener('input',e=>{
  const node=e.target
- if(node.id==='q'){q=node.value;page=0;active='';cards()}
+ if(node.id==='q'){
+  if(petPending()){
+   const query=node.value
+   node.value=q
+   return confirmPetLeave(()=>{node.value=q=query;page=0;active='';cards()})
+  }
+  q=node.value;page=0;active='';cards()
+ }
  if(node.dataset.field)updateField(node)
 })
 document.addEventListener('change',e=>{
@@ -332,6 +331,11 @@ document.addEventListener('change',e=>{
   const id=node.value;node.value=world.key
   if(!blocked)work(()=>action((view==='backup'&&rescue?'rescue:':'world:')+id))
  }else if(node.id==='group'||node.id==='filter'){
+  if(petPending()){
+   const next=node.value
+   node.value=group
+   return confirmPetLeave(()=>{node.value=group=next;active='';page=0;cards()})
+  }
   if(node.id==='group')group=node.value;else filter=node.value
   active='';page=0;cards()
  }else if(node.dataset.field&&!node.checkValidity()){
@@ -349,6 +353,7 @@ work(async()=>{
   db=await rpc('catalog')
   for(const k of Object.keys(db.items))itemIds.set(k.toLowerCase(),k)
   for(const k of Object.keys(db.pals))palIds.set(k.toLowerCase(),k)
+  initPetData()
   await scan()
   document.documentElement.dataset.ready='yes'
  }catch(e){
@@ -357,29 +362,17 @@ work(async()=>{
  }
 })
 function cloneCount(){return Object.values(changes).filter(v=>v.clone).length}
-function details(r,pal){
- const o=info(r.id,pal), name=o.name||r.id, patch=changes[r.key]||{}
- const intro=`${pic(r.id,pal,true)}<div class="wrap"><h2>${I('heart',23)} ${html(r.nick||name)}</h2><small>${html(r.nick?name+' · ':'')}${html(r.id)}</small></div>`
+function details(r){
+ const o=info(r.id), name=o.name||r.id, patch=changes[r.key]||{}
+ const intro=`${pic(r.id,false,true)}<div class="wrap"><h2>${I('heart',23)} ${html(name)}</h2><small>${html(r.id)}</small></div>`
  let controls=''
- if(pal&&!r.editable){
-  controls=`<span class="hint">${loc(r)} · Lv.${r.level}</span><div class="warn">此角色来自导入、未识别为可编辑的帕鲁，或原始数据不受支持。为保留原始存档，仅供查看。</div>`
- }else if(pal){
-  const values=[['hp','生命'],['attack','攻击'],['defense','防御']].filter(([k])=>r[k]!=null)
-  const skills=[...new Set(data.pals.filter(p=>p.editable).flatMap(p=>p.passives))].filter(k=>k&&k!=='None').sort()
-  const attrs=values.map(([k,label])=>`<label class="flex between">${label}个体值<input data-iv="${k}" type="number" min="0" max="100" value="${patch[k]??r[k]}"></label>`).join('')
-  const passives=(patch.passives||r.passives)
-  const pass=skills.length?[0,1,2,3].map(i=>`<select class="full skill" aria-label="被动词条 ${i+1}">${option('','空词条',passives[i]||'')+skills.map(s=>option(s,s,passives[i])).join('')}</select>`).join(''):''
-  const clone=tab==='clone'||patch.clone
-  controls=`<span class="hint">${loc(r)}　${html(o.element)}属性 · Lv.${r.level}</span>${clone?`<p>复制这只普通帕鲁到首个可用的终端空位。会生成独立编号，保留原有属性。只允许复制核对通过的自有帕鲁。</p><b>剩余可用空位 ${data.cloneSlots-cloneCount()}</b>${btn('clone','＋ 添加到终端','primary',!!changes[r.key]||cloneCount()>=data.cloneSlots)}`:`${attrs}${pass?'<small>被动词条 · 从已拥有的词条中选择</small>'+pass:''}${btn('palSave','暂存属性改动','mint')}`}`
- }else{
-  const slots=data.empty.filter(e=>e.container===r.container&&!changes[e.key])
-  const reason=availability(r)
-  const max=r.container==='key'?1:o.stack
-  controls=`<div class="flex"><span class="tag">${html(o.group||'未分类')}</span><small>${html(o.sub)}　${r.isNew?'':loc(r)}</small></div>`
-  if(reason==='已拥有'||reason==='已暂存')controls+='<p>已拥有或已加入本次改动。伙伴装备只能持有一件。</p>'
-  else if(reason==='无空位')controls+='<p>没有可用空位，请先在游戏中整理背包。</p>'
-  else if(reason)controls+='<div class="warn">当前版本只支持查看此物品。无法确认附加数据时会停用写入。</div>'
-  else controls+=`${r.isNew?`<label>放入 <select id="slot">${slots.map(s=>option(s.key,loc(s))).join('')}</select></label>`:''}<label class="flex between">${r.isNew?'添加数量':'修改后数量'}<input id="amount" type="number" min="1" max="${max}" value="${patch.count??r.count??1}">${btn('max','最大','tiny')}</label><small>每格上限 ${max}　${r.isNew?'剩余空位 '+slots.length:'当前数量 '+r.count}</small>${btn('amount',I('bag',22)+(r.isNew?'加入改动':'暂存数量'),'primary full')}`
- }
- return panel('twinkle',pal?'帕鲁详情':'物品详情',`<div class="gap">${intro}${controls}${changes[r.key]?btn('undo:'+r.key,'撤销此项'):''}</div>`,'','cream')
+ const slots=data.empty.filter(e=>e.container===r.container&&!changes[e.key])
+ const reason=availability(r)
+ const max=r.container==='key'?1:o.stack
+ controls=`<div class="flex"><span class="tag">${html(o.group||'未分类')}</span><small>${html(o.sub)}　${r.isNew?'':loc(r)}</small></div>`
+ if(reason==='已拥有'||reason==='已暂存')controls+='<p>已拥有或已加入本次改动。伙伴装备只能持有一件。</p>'
+ else if(reason==='无空位')controls+='<p>没有可用空位，请先在游戏中整理背包。</p>'
+ else if(reason)controls+='<div class="warn">当前版本只支持查看此物品。无法确认附加数据时会停用写入。</div>'
+ else controls+=`${r.isNew?`<label>放入 <select id="slot">${slots.map(s=>option(s.key,loc(s))).join('')}</select></label>`:''}<label class="flex between">${r.isNew?'添加数量':'修改后数量'}<input id="amount" type="number" min="1" max="${max}" value="${patch.count??r.count??1}">${btn('max','最大','tiny')}</label><small>每格上限 ${max}　${r.isNew?'剩余空位 '+slots.length:'当前数量 '+r.count}</small>${btn('amount',I('bag',22)+(r.isNew?'加入改动':'暂存数量'),'primary full')}`
+ return panel('twinkle','物品详情',`<div class="gap">${intro}${controls}${changes[r.key]?btn('undo:'+r.key,'撤销此项'):''}</div>`,'','cream')
 }
