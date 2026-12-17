@@ -203,17 +203,15 @@ class TestPalProfile(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.edit(self.src, **change)
 
-    def test_active_skills_only_from_this_pal(self):
+    def test_existing_active_skills_and_invalid_selections(self):
         row = self.read(self.src)
         self.assertTrue(row["activeEditable"])
         self.assertEqual(row["actives"], ["AirCanon", "WindCutter"])
         self.assertEqual(row["learned"], ["AirCanon", "WindCutter", "MudShot"])
-        self.assertEqual(row["requiredActives"], ["AirCanon"])
         changed = self.edit(self.src, actives=["MudShot", "WindCutter", "AirCanon"])
         self.assertIn(moves("MasteredWaza", "WindCutter", "MudShot"), changed)
         self.assertEqual(self.edit(changed, actives=row["actives"]), self.src)
-        for invalid in ([], ["Other"], ["AirCanon", "AirCanon"], ["MudShot"] * 4, ["None"], [2],
-                        ["MudShot"], ["WindCutter", "MudShot"]):
+        for invalid in ([], ["Other"], ["AirCanon", "AirCanon"], ["MudShot"] * 4, ["None"], [2]):
             with self.assertRaises(ValueError):
                 self.edit(self.src, actives=invalid)
 
@@ -240,27 +238,59 @@ class TestPalProfile(unittest.TestCase):
                         self.assertEqual(self.read(changed)["hp"], 71)
                         self.assertIn(profile, changed)
 
-    def test_only_independently_recorded_moves_can_be_unequipped(self):
+    def test_independently_recorded_moves_are_still_known(self):
         before = self.read(self.src)
         for selection in (["AirCanon"], ["MudShot", "AirCanon"]):
             changed = self.edit(self.src, actives=selection)
             after = self.read(changed)
             self.assertEqual(after["actives"], selection)
-            self.assertEqual(after["requiredActives"], ["AirCanon"])
             self.assertCountEqual(after["learned"], before["learned"])
             self.assertIn(moves("MasteredWaza", "WindCutter", "MudShot"), changed)
             self.assertEqual(self.edit(changed, actives=before["actives"]), self.src)
 
-    def test_equipped_only_skills_can_be_reordered_but_not_dropped(self):
+    def test_unequipped_skills_are_remembered_without_duplicate_learning(self):
         equipped = ["AirCanon", "MudShot", "WindCutter"]
         src = world(profile=moves("EquipWaza", *equipped))
-        self.assertEqual(self.read(src)["requiredActives"], equipped)
         changed = self.edit(src, actives=equipped[::-1])
         self.assertCountEqual(self.read(changed)["learned"], equipped)
         self.assertNotIn(text("MasteredWaza"), changed)
         self.assertEqual(self.edit(changed, actives=equipped), src)
+        changed = self.edit(changed, actives=equipped[1:])
+        self.assertIn(moves("MasteredWaza", "AirCanon"), changed)
+        self.assertCountEqual(self.read(changed)["learned"], equipped)
+        selected = ["AcidRain", "DarkBall", "BlizzardLance"]
+        out = self.edit(changed, actives=selected, passives=["Witch", "Legend", "Invader", "Rare"])
+        self.assertCountEqual(self.read(out)["learned"], equipped + selected)
+        self.assertEqual(self.read(out)["actives"], selected)
+        self.assertEqual(self.edit(self.edit(out, actives=equipped), actives=selected), out)
+
+    def test_all_catalog_skills_work_on_a_pal_with_no_skill_history(self):
+        blank = world(passives=(), profile=b"", revision=106683)
+        for key, size in (("actives", 3), ("passives", 4)):
+            names = list(level.CATALOG[key])
+            for start in range(0, len(names), size):
+                selection = names[start:start+size]
+                out = self.edit(blank, **{key: selection})
+                row = self.read(out)
+                self.assertEqual(row[key], selection)
+                if key == "actives":
+                    self.assertEqual(row["learned"], selection)
+                    self.assertIn(moves("MasteredWaza", *selection), out)
+
+    def test_malformed_existing_moves_disable_only_the_active_slot(self):
+        src = world(profile=moves("EquipWaza", "None"))
+        self.assertFalse(self.read(src)["activeEditable"])
         with self.assertRaises(ValueError):
-            self.edit(changed, actives=equipped[1:])
+            self.edit(src, actives=["AirCanon"])
+        self.assertEqual(self.read(self.edit(src, passives=["Legend"]))["passives"], ["Legend"])
+
+    def test_existing_alternate_skill_casing_does_not_duplicate_learning(self):
+        src = world(profile=moves("EquipWaza", "aircanon") + moves("MasteredWaza", "aircanon"))
+        out = self.edit(src, actives=["AirCanon", "AcidRain"])
+        self.assertIn(moves("MasteredWaza", "aircanon", "AcidRain"), out)
+        self.assertEqual(self.read(out)["actives"], ["AirCanon", "AcidRain"])
+        with self.assertRaises(ValueError):
+            self.edit(src, actives=["aircanon", "AirCanon"])
 
     def test_mixed_profile_writes_are_reversible(self):
         values = dict(level=80, nick="桃桃", stars=4, soulHp=20, soulAttack=15, soulDefense=9, soulWork=6,

@@ -15,7 +15,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "out"
-VERSION = "0.9.0-rc.3"
+VERSION = "0.9.0-rc.4"
 NAME = f"PalWorkshop-{VERSION}-win-x64"
 WHEEL = "pyooz-0.0.8-cp38-abi3-win_amd64.whl"
 SOURCE = "pyooz-0.0.8.tar.gz"
@@ -110,9 +110,9 @@ def write_zip(dest, files, base):
 
 
 def application(payload):
-    # Only include distributable desktop source files. Do not collect game assets,
-    # local saves, caches, the optional Lua preview or other workspace contents.
-    files = [ROOT / "LICENSE"]
+    # Include only our optional Lua module. No third-party loader or game data files.
+    files = [ROOT / "LICENSE", ROOT / "official-mod/README.md", ROOT / "official-mod/tests.lua",
+             ROOT / "official-mod/PalWorkshopSolo/Info.json", ROOT / "official-mod/PalWorkshopSolo/Scripts/main.lua"]
     for name in ("README.md", "THIRD_PARTY_NOTICES.md"):
         if (ROOT / name).is_file():
             files.append(ROOT / name)

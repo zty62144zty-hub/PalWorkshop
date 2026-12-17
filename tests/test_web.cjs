@@ -97,14 +97,17 @@ async function main() {
     const traitDb=require('../palworkshop/passives.json')
     Object.assign(reply.catalog,{
       pals:facts.pals,breeding:require('../palworkshop/breeding.json'),passives:traitDb,
-      actives:require('../palworkshop/actives.json')
+      actives:require('../palworkshop/actives.json'),starters:require('../palworkshop/starters.json')
     })
     const sample={...state.pals[0],level:65,levelMax:80,stars:2,soulWork:2,soulHp:1,soulDefense:3,soulAttack:6,
       nick:'',nickEditable:true,id:'BOSS_BlackGriffon',sex:'M',actives:['SandTornado','MudShot'],
-      requiredActives:['MudShot'],learned:['SandTornado','MudShot','AirCanon'],activeEditable:true,
+      learned:['SandTornado','MudShot','AirCanon'],activeEditable:true,
       passives:['PAL_ALLAttack_up3','Witch','Legend','Invader']}
     const parent=(key,id,sex,passives=[])=>({...sample,key:'pal:'+key,slot:key,id,sex,passives})
-    state.pals=[sample,parent(2,'CatMage','M',['Legend']),parent(3,'FoxMage','F',['Invader']),parent(4,'SheepBall','M')]
+    reply.hotkeys={ready:true,installed:false,target:'isolated',keys:['F5','F6','F7','F8'],speed:'1.50'}
+    state.cloneSlots=3
+    state.createLevelMax=80
+    state.pals=[sample,parent(2,'CatMage','M',['Legend']),parent(3,'FoxMage','F',['Invader']),{...parent(4,'SheepBall','M'),container:'base',box:1,jobsEditable:true,jobs:{手工:2},jobBase:{手工:2},jobMax:{手工:10}}]
     await reload()
     await click('pals')
     for(const id of sample.passives){
@@ -139,10 +142,7 @@ async function main() {
     await page.fill('[data-stat="stars"]','4')
     await page.fill('[data-stat="soulHp"]','6')
     await click('petSheet:skills')
-    await page.locator('.move').nth(1).selectOption('AirCanon')
-    await click('palSave')
-    assert.match(await page.locator('#toast').innerText(),/独立学习/)
-    await page.locator('.move').nth(1).selectOption('MudShot')
+    await page.locator('.move').nth(1).selectOption('AcidRain')
     await page.locator('.move').nth(0).selectOption('AirCanon')
     await page.locator('.skill').nth(1).selectOption('')
     assert(!(await page.locator('#traitTiles').innerText()).includes('魔女'))
@@ -150,7 +150,7 @@ async function main() {
     await click('preview')
     assert.deepEqual(lastPreview().changes['pal:1'],{
       attack:100,defense:100,nick:'小桃',level:70,stars:4,soulHp:6,
-      actives:['AirCanon','MudShot'],passives:['PAL_ALLAttack_up3','None','Legend','Invader']
+      actives:['AirCanon','AcidRain'],passives:['PAL_ALLAttack_up3','None','Legend','Invader']
     })
     const preview=await page.locator('#modal').innerText()
     assert(preview.includes('鬼神')&&preview.includes('魔女')&&!preview.includes('PAL_ALLAttack_up3'))
@@ -183,7 +183,64 @@ async function main() {
     await click('mateBaby')
     await click('mateMode:two')
     assert(await page.locator('.step').count()>0)
+    await click('mateInherit:0')
+    await page.selectOption('#inheritanceCake','2')
+    await page.fill('#inheritanceBatches','5')
+    const stats=page.locator('#inheritanceStats')
+    assert.match(await stats.innerText(),/10 枚蛋/)
+    await page.fill('#inheritanceBatches','-1')
+    assert.match(await stats.innerText(),/请输入/)
+    await click('cancel')
+    await click('mateInherit:prediction')
+    await page.selectOption('#inheritanceFacility','ancient')
+    await page.check('#inheritanceGene')
+    assert.match(await stats.innerText(),/突变/)
+    await click('cancel')
+    await click('mateClone')
+    assert.equal(await page.locator('.dex-choice.chosen').count(),1)
+    await click('tab:all')
+    await click('tab:create')
+    await page.fill('#petNick','未暂存新个体')
+    await page.selectOption('#filter','missing')
+    await click('confirm')
+    assert.equal(await page.inputValue('#filter'),'missing')
+    await page.fill('#q','空涡龙')
+    assert.equal(await page.locator('.dex-choice').count(),1)
+    await page.fill('#petNick','樱桃')
+    await page.selectOption('#createSex','pair')
+    await page.fill('[data-stat="level"]','55')
+    await click('petMax')
+    await click('petSheet:skills')
+    assert.equal(await page.locator('.skill').first().locator('option').count(),133)
+    assert.equal(await page.locator('.move').first().locator('option').count(),348)
+    await click('petLookup:move0')
+    await page.fill('#skillQuery','酸雨')
+    await page.locator('[data-choice="AcidRain"]').click()
+    await click('petLookup:skill0')
+    await page.fill('#skillQuery','神速')
+    await page.locator('[data-choice="MoveSpeed_up_3"]').click()
+    await click('petCreate')
+    await click('preview')
+    const newborns=Object.entries(lastPreview().changes).filter(([k])=>k.startsWith('create:')).map(([,v])=>v)
+    assert.deepEqual(newborns.map(p=>p.sex),['M','F'])
+    assert.deepEqual(newborns[0],{id:'JetDragon',hp:100,attack:100,defense:100,level:55,nick:'樱桃',sex:'M',actives:['AcidRain'],passives:['MoveSpeed_up_3']})
+    assert.match(await page.locator('#modal').innerText(),/酸雨/)
+    await click('cancel')
+    await click('tab:all')
+    await click('tab:base')
+    assert.match(await page.locator('#detail').innerText(),/共享据点/)
+    await click('petSheet:train')
+    await click('petJobMax')
+    await click('palSave');await click('preview')
+    assert.deepEqual(lastPreview().changes['pal:4'].jobs,{'手工':10})
+    await click('cancel')
     await click('home')
+    await click('hotPanel')
+    assert.equal(await page.locator('.hotKey').count(),4)
+    await page.locator('.hotKey').first().selectOption('F6')
+    await click('hotInstall')
+    assert.match(await page.locator('#hotkeys').innerText(),/不能重复/)
+    await click('cancel')
     damaged=true
     await reload()
     assert(await byAction('restore:snapshot').isEnabled())
@@ -195,7 +252,7 @@ async function main() {
     await click('confirm')
     assert.equal(seen.find(r=>r.op==='restore').signature,'bad')
     assert.deepEqual(errors,[])
-    console.log('PASS: theme, Ctrl+S, preview, item eligibility, passive slots, read-only roles, skills, favorites, templates, breeding, rescue')
+    console.log('PASS: theme, Ctrl+S, preview, item eligibility, slots, read-only, skill search, templates, breeding, inheritance, creation, worker jobs, hotkeys, rescue')
   } finally { await browser.close() }
 }
 main().catch(error=>{console.error(error);process.exitCode=1})

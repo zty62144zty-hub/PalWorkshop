@@ -8,8 +8,8 @@ const human=n=>n<1048576?`${Math.ceil(n/1024)} KB`:`${(n/1048576).toFixed(2)} MB
 const heroCat=`<img class="cat" src="peach-cat.svg" alt="">`
 const panel=(icon,title,body,extra='',cls='')=>`<section class="panel ${cls}"><div class="bar">${I(icon,28)}<strong>${html(title)}</strong>${extra}<div class="deco"><i></i><i></i><i></i></div></div><div class="pad">${body}</div></section>`
 const empty=text=>`<div class="empty">${I("cat",44)}<p>${html(text)}</p></div>`
-const labels={bag:'随身背包',key:'特殊道具',box:'据点仓储',food:'饲料袋',storage:'终端',party:'队伍'}
-const loc=r=>`${labels[r.container]}${r.box?' '+r.box+' 号箱':''} · 第 ${r.slot} 格`
+const labels={bag:'随身背包',key:'特殊道具',box:'据点仓储',food:'饲料袋',storage:'终端',party:'队伍',base:'据点'}
+const loc=r=>`${labels[r.container]}${r.box?' '+r.box+(r.container==='base'?' 号':' 号箱'):''} · 第 ${r.slot} 格`
 const pages=[['home','control','控制台'],['items','bag','背包与仓储'],['pals','edit','帕鲁编辑'],['breed','love','配种助手'],['rates','settings','世界设置'],['backup','save','备份恢复']]
 const bridge=window.chrome?.webview, pending=new Map()
 let rid=0, timer, blocked=false, world, data, worlds=[], db, version, view='home', field={}, changes={}, group='', q='', tab='bag', page=0, active='', filter='all', drawn=[], afterConfirm
@@ -90,11 +90,11 @@ function header(){
 const badge=()=>`<select id="world" aria-label="选择世界">${worlds.map(w=>option(w.key,w.name+' · '+w.suffix,world?.key)).join('')}</select>`
 function home(){
  const choose=worlds.length?worlds.map(w=>`<div class="row flex ${w.key===world?.key?'selected':''}"><div class="grow wrap"><h3>${html(w.name)}</h3><small>${html(w.archived?'仅存备份':w.pending?'中断待处理':w.missing?'文件缺失':w.player||'房主')} · ${html(w.suffix)}<br>${html(w.modified)}</small></div><div class="gap">${w.host&&!w.archived&&!w.pending&&!w.missing?btn('world:'+w.key,w===world&&data?'已载入':'载入','tiny',w===world&&!!data):''}${btn('rescue:'+w.key,'存档救援','tiny mint')}</div></div>`).join(''):empty('没有找到本机 Steam 单机世界或历史备份。请先在游戏中建立世界，保存并退出游戏。')
- const head=`<div class="dash"><div class="gap wrap"><div><span class="tag">STEAM · WINDOWS</span> <small>v${html(version)}</small></div><h1>${html(world?.name||'选择一个世界')}</h1>${data?`<p>${html(world.player||'房主')}　Lv.${world.level??'–'}　·　第 ${world.day??'–'} 天<br>最近保存于 ${html(world.modified)}　${data.format}</p>`:'<p>读取本机存档，编辑单机或自己开房的世界。</p>'}<div class="buttons">${data?btn('items',I('bag',22)+' 打开背包','primary')+btn('backup','备份存档','mint'):btn('scan','重新扫描','mint')}</div></div><img src="peach-cat.svg" alt=""></div>`
+ const head=`<div class="dash"><div class="gap wrap"><div><span class="tag">STEAM · WINDOWS</span> <small>v${html(version)}</small></div><h1>${html(world?.name||'选择一个世界')}</h1>${data?`<p>${html(world.player||'房主')}　Lv.${world.level??'–'}　·　第 ${world.day??'–'} 天<br>最近保存于 ${html(world.modified)}　${data.format}</p>`:'<p>读取本机存档，编辑单机或自己开房的世界。</p>'}<div class="buttons">${data?btn('items',I('bag',22)+' 打开背包','primary')+btn('backup','备份存档','mint'):btn('scan','重新扫描','mint')}${btn('hotPanel',I('control',19)+'单机热键')}</div></div><img src="peach-cat.svg" alt=""></div>`
  const warnings=(data?.warnings||[]).map(x=>`<div class="warn">${html(x)}</div>`).join('')
  const metrics=data?`<div class="metrics">${[['items','bag','物品格',data.items.length],['pals','heart','自有帕鲁',data.pals.length],['rates','settings','可调参数',data.fields.length]].map(([link,i,t,n])=>btn(link,`<span>${I(i,23)} ${t}</span><b>${n}</b>`)).join('')}</div>`:''
  const points=data?.fields.filter(f=>f.integer)||[]
- return `<div class="split"><div class="stack">${panel('control','房主控制台',`<div class="gap">${rescueNotice()}${head}${metrics}${warnings}${points.length?`<h2>${I('twinkle',24)} 房主科技</h2><div class="fields">${points.map(fieldRow).join('')}</div>`:''}</div>`)}${panel('save','使用须知',`<div class="gap"><p>1. 完全退出游戏，等 Steam 云同步结束。<br>2. 调整数值或物品，点击右上角「预览改动」。<br>3. 确认写入后再启动游戏。合作世界的设置会影响所有队员。</p><div class="warn">候选版本 · 存档格式已离线验证，尚未完成游戏内验证。请先在测试世界使用。热键扩展未启用。</div></div>`)}</div>${panel('layers','本机世界',`<div class="gap">${choose}<p>读取 %LOCALAPPDATA%\\Pal\\Saved\\SaveGames 下的 Steam 世界。存档和图标仅在本机处理。</p></div>`,btn('scan','重新扫描','tiny mint'))}</div>`
+ return `<div class="split"><div class="stack">${panel('control','房主控制台',`<div class="gap">${rescueNotice()}${head}${metrics}${warnings}${points.length?`<h2>${I('twinkle',24)} 房主科技</h2><div class="fields">${points.map(fieldRow).join('')}</div>`:''}</div>`)}${panel('save','使用须知',`<div class="gap"><p>1. 完全退出游戏，等 Steam 云同步结束。<br>2. 调整数值或物品，点击右上角「预览改动」。<br>3. 确认写入后再启动游戏。合作世界的设置会影响所有队员。</p><div class="warn">候选版本 · 存档格式已离线验证，尚未完成游戏内验证。请先在测试世界使用。单机热键需另行启用。</div></div>`)}</div>${panel('layers','本机世界',`<div class="gap">${choose}<p>读取 %LOCALAPPDATA%\\Pal\\Saved\\SaveGames 下的 Steam 世界。存档和图标仅在本机处理。</p></div>`,btn('scan','重新扫描','tiny mint'))}</div>`
 }
 function fieldRow(f){
  return `<label class="row flex between ${f.key in field?'changed':''}"><span class="grow"><b>${html(f.label)}</b><br><small>${f.min} – ${f.max}　原值 ${f.value}</small></span><input data-field="${f.key}" type="number" required min="${f.min}" max="${f.max}" step="${f.integer?1:'any'}" value="${field[f.key]??f.value}"></label>`
@@ -168,6 +168,7 @@ function lines(){
  const row=(t,v,key)=>`<div class="flex row"><div class="grow wrap"><b>${html(t)}</b><br><small>${html(v)}</small></div>${btn('undo:'+key,'撤销','tiny')}</div>`
  return `<div class="gap scroll">${Object.entries(field).map(([key,v])=>{const f=data.fields.find(f=>f.key===key);return row(f.label,`${f.value} → ${v}`,key)}).join('')}${Object.entries(changes).map(([key,p])=>{
   const pal=data.pals.find(v=>v.key===key), item=data.items.find(v=>v.key===key), slot=data.empty.find(v=>v.key===key)
+  if(key.startsWith('create:'))return row('新增 · '+petName(p),creationDescription(p),key)
   const name=pal?petName(pal):info((item||p).id).name||(item||p).id
   const line=pal?describePetChanges(pal,p):item?`${item.count} → ${p.count}`:`新增 ×${p.count}`
   return row(name,`${loc(pal||item||slot)} · ${line}`,key)
@@ -237,6 +238,7 @@ async function action(cmd){
  const ix=cmd.indexOf(':'), k=ix<0?'':cmd.slice(ix+1), op=ix<0?cmd:cmd.slice(0,ix)
  const leave=pages.some(([v])=>v===op)||['mateFor','tab','pick','prev','next','undo','world','petTemplate'].includes(op)||(op==='petFavorite'&&tab==='stars')
  if(leave&&petPending())return confirmPetLeave(()=>action(cmd))
+ if(op.startsWith('hot'))return hotAction(op)
  if(op.startsWith('pet'))return petAction(op,k)
  if(op.startsWith('mate'))return mateAction(op,k)
  if(op==='backup'&&!data&&!rescue&&worlds.length)return rescueWorld(worlds[0])
@@ -249,7 +251,7 @@ async function action(cmd){
  case 'world':return guard(()=>selectWorld(worlds.find(w=>w.key===k)))
  case 'cancel':$('#modal').close();break
  case 'confirm':$('#modal').close();return afterConfirm()
- case 'tab':resetFilter();tab=k;render();break
+ case 'tab':resetFilter();tab=k;petPage='basic';render();window.scrollTo(0,0);break
  case 'prev':case 'next':page+=op==='next'?1:-1;cards();break
  case 'pick':active=drawn[+k].key;cards();break
  case 'max':$('#amount').value=$('#amount').max;break
@@ -333,8 +335,12 @@ document.addEventListener('change',e=>{
  }else if(node.id==='group'||node.id==='filter'){
   if(petPending()){
    const next=node.value
-   node.value=group
-   return confirmPetLeave(()=>{node.value=group=next;active='';page=0;cards()})
+   node.value=node.id==='group'?group:filter
+   return confirmPetLeave(()=>{
+    node.value=next
+    if(node.id==='group')group=next;else filter=next
+    active='';page=0;cards()
+   })
   }
   if(node.id==='group')group=node.value;else filter=node.value
   active='';page=0;cards()
@@ -361,7 +367,7 @@ work(async()=>{
   throw e
  }
 })
-function cloneCount(){return Object.values(changes).filter(v=>v.clone).length}
+function cloneCount(){return Object.entries(changes).filter(([k,v])=>v.clone||k.startsWith('create:')).length}
 function details(r){
  const o=info(r.id), name=o.name||r.id, patch=changes[r.key]||{}
  const intro=`${pic(r.id,false,true)}<div class="wrap"><h2>${I('heart',23)} ${html(name)}</h2><small>${html(r.id)}</small></div>`

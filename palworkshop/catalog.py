@@ -13,5 +13,5 @@ def _load(key):
 
 for key, jobs in _load("jobs").items():
     PALS[key]["jobs"] = jobs
-for key in ("passives", "actives", "breeding"):
+for key in ("passives", "actives", "breeding", "starters"):
     CATALOG[key] = _load(key)

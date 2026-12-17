@@ -1,5 +1,5 @@
 'use strict'
-let breeder, breedWorld, breedPals=[], pairCache, galleryPage=0, galleryQuery=''
+let visiblePairs=[], breeder, breedWorld, breedPals=[], pairCache, galleryPage=0, galleryQuery=''
 const plan={target:'Anubis',father:'CatMage',mother:'FoxMage',mode:'all',page:0,traits:[]}
 const speciesName=id=>db.pals[id]?.name||id
 const breedScore=p=>ivNames.reduce((n,k)=>n+(p[k]||0),0)
@@ -27,7 +27,7 @@ function breedPicker(id,title,value,filter=false){
 function babyResult(){
  const {father,mother}=plan, baby=breeder.child(father,mother)
  const note=breeder.ordered(father,mother)?'这组配方互换公母后，子代会改变。':'可交换公母'
- return `<div class="flex offspring">${baby?`${pic(baby,true)}<div class="grow"><small>预计子代</small><h3>${html(speciesName(baby))}</h3></div>${btn('mateBaby','查配方','tiny')}`:'该组合无法配种'}</div><small>${baby?note:'泰拉瑞亚联动帕鲁只能在联动组内配种。'}</small>`
+ return `<div class="flex offspring">${baby?`${pic(baby,true)}<div class="grow"><small>预计子代</small><h3>${html(speciesName(baby))}</h3></div>${btn('mateBaby','查配方','tiny')}`:'该组合无法配种'}</div><small>${baby?note:'泰拉瑞亚联动帕鲁只能在联动组内配种。'}</small>${baby?btn('mateInherit:prediction','遗传与突变','tiny mint'):''}`
 }
 function gallery(){
  const grouped=new Map()
@@ -58,17 +58,17 @@ function openGallery(){
 function breedDesk(){
  initBreeding()
  const n=breedPals.length,m=breedPals.filter(p=>p.sex==='M').length
- const options=[...new Set(breedPals.flatMap(p=>realSkills(p.passives)))].sort(skillOrder)
+ const options=[...new Set([...allSkills,...breedPals.flatMap(p=>realSkills(p.passives))])].sort(skillOrder)
  const reverse=`<div class="gap">${breedPicker('mateTarget','想要的帕鲁',plan.target,true)}
  ${n?`<div class="divider gap"><label>目标被动 · 最多 4 条</label><select id="mateSkill" aria-label="添加目标被动">${option('','＋ 添加目标词条','')+options.map(s=>option(s,traitText(s),'')).join('')}</select><div id="mateTraits" class="flex"></div><small>按已保存的亲本词条筛选，遗传结果有随机性。暂存的改动写入后生效。</small></div>`:'<small>载入含可识别公母帕鲁的世界，可匹配自有亲本并规划两代路线。</small>'}</div>`
  const forward=`<div class="gap"><div class="flex parents-pick">${breedPicker('mateFather','公帕鲁 ♂',plan.father)}${btn('mateSwap','⇄','tiny')}${breedPicker('mateMother','母帕鲁 ♀',plan.mother)}</div><div id="mateBaby" class="gap">${babyResult()}</div></div>`
- return `<div class="flex pet-tools">${data?badge():'<b>离线图鉴</b>'}<small class="grow">可匹配 ${n} 只 · 公 ${m} / 母 ${n-m}　仅队伍与终端</small><small>常规蛋 · ${breeder.species.length} 种亲本 · 不预测突变与特殊外观</small></div>
+ return `<div class="flex pet-tools">${data?badge():'<b>离线图鉴</b>'}<small class="grow">可匹配 ${n} 只 · 公 ${m} / 母 ${n-m}　队伍、终端及据点</small><small>常规蛋 · ${breeder.species.length} 种亲本 · 可分析遗传与突变</small></div>
  <div class="pet-layout mate-layout"><div class="stack">${panel('search','反查配方',reverse,n?btn('mateGallery','已拥有种类','tiny'):'','cream')}${panel('love','亲本预测子代',forward,'','cream')}</div>
  <section class="panel cream"><div id="pairResults"></div></section></div>`
 }
 function targetCard(){
  const target=plan.target,o=db.pals[target]
- const canClone=breedPals.some(p=>p.cloneable&&breeder.normalize(p.id)===target)
+ const canClone=!!data?.createLevelMax
  return `<div class="flex pet-head">${pic(target,true)}<div class="grow"><small>目标子代 · #${html(o.no)}</small><h2>${html(o.name)}</h2><small>${html(o.element)}属性 · 配种力 ${breeder.power(target)} · 雄性 ${breeder.male(target)}%</small></div>
  ${canClone?btn('mateClone','添加此种类','tiny mint'):''}${btn('mateReset','重置筛选','tiny')}</div>`
 }
@@ -129,14 +129,15 @@ function petParent(p){
  const skills=realSkills(p.passives).map(s=>`<span class="${plan.traits.includes(s)?'ink':''}">${html(trait(s).name)}</span>`).join(' · ')
  return `<button class="recipe-parent" data-act="mateVisit:${html(p.key)}">${pic(p.id,true)}<span class="grow wrap"><b>${html(parentName(p))}</b><small>${loc(p)} · Lv.${p.level}</small><small>${skills||'无被动词条'}</small></span></button>`
 }
-function pairRow({a,b,mid,c}){
+function pairRow({a,b,mid,c},i){
  if(plan.mode==='all'){
   const fixed=breeder.ordered(a,b)
-  return `<div class="recipe"><div class="recipe-line">${recipeParent(a,fixed?'♂':'')}${I('love',24)}${recipeParent(b,fixed?'♀':'')}</div>${fixed?'<small class="ink">限定公母方向，请按标记配对。</small>':''}</div>`
+  return `<div class="recipe"><div class="recipe-line">${recipeParent(a,fixed?'♂':'')}${I('love',24)}${recipeParent(b,fixed?'♀':'')}</div><div class="flex between"><small class="ink">${fixed?'限定公母方向，请按标记配对。':''}</small>${btn('mateInherit:'+i,'遗传与突变','tiny')}</div></div>`
  }
  const reuse=c===a||c===b
  const step=mid?`<div class="recipe-line step"><div class="flex">${pic(mid,true)}<div class="grow"><small>第一代需孵出${reuse?' · 另一只沿用上排亲本':''}</small><h3>${html(speciesName(mid))} ${c.sex==='M'?'♀':'♂'}</h3></div></div>${I('love',24)}${petParent(c)}</div>`:''
- return `<div class="recipe"><div class="recipe-line">${petParent(a)}${I('love',24)}${petParent(b)}</div>${step}</div>`
+ return `<div class="recipe"><div class="recipe-line">${petParent(a)}${I('love',24)}${petParent(b)}</div>${step}
+ <div class="pair-bottom flex"><small class="grow">${[a,b,c].some(p=>p?.container==='base')?'含在岗亲本，请先在据点安排配种。':'可查看个体值、词条来源与突变条件'}</small>${btn('mateInherit:'+i,'遗传与突变','tiny mint')}</div></div>`
 }
 function showPairs(){
  if(!$('#mateTarget').value)return
@@ -146,11 +147,12 @@ function showPairs(){
  const total=Math.max(1,Math.ceil(matches.length/per))
  plan.page=Math.max(0,Math.min(total-1,plan.page))
  const start=plan.page*per
+ visiblePairs=matches.slice(start,start+per)
  const tabs=[['all','全部配方'],['own','自有亲本'],['two','两代路线']].map(([k,label])=>btn('mateMode:'+k,label,plan.mode===k?'on':'',!own&&k!=='all')).join('')
  const tip=listing?'未标注性别的组合可互换公母。匹配自有个体和目标被动，请选「自有亲本」。':two?'上排为第一代亲本，下排为第二代。每种中间子代与末代亲本保留一组高个体值推荐，词条需逐代遗传。':'只列出一公一母的现有组合，按个体值总和排序。点击亲本可打开帕鲁详情。'
  const pagination=`<div class="flex pages"><span class="grow">共 <b class="ink">${matches.length}</b> 组</span>${btn('matePrev','〈','',!plan.page)}<b>${plan.page+1} / ${total}</b>${btn('mateNext','〉','',plan.page+1===total)}</div>`
  $('#pairResults').innerHTML=`${targetCard()}<div class="pad"><div class="pet-tabs flex">${tabs}</div><p>${tip}</p>${pagination}<div class="gap recipes">
- ${matches.slice(start,start+per).map(pairRow).join('')||empty(plan.traits.length?'没有覆盖全部目标被动的组合。试试减少目标词条。':two?'没有可推荐的两代路线，请查看直接配方。':'当前可用亲本不能直接配出目标，请查看全部配方或两代路线。')}</div></div>`
+ ${visiblePairs.map(pairRow).join('')||empty(plan.traits.length?'没有覆盖全部目标被动的组合。试试减少目标词条。':two?'没有可推荐的两代路线，请查看直接配方。':'当前可用亲本不能直接配出目标，请查看全部配方或两代路线。')}</div></div>`
  if($('#mateTraits'))$('#mateTraits').innerHTML=plan.traits.map(id=>btn('mateDrop:'+id,html(trait(id).name)+' ×','tiny')).join('')
  icons()
 }
@@ -164,11 +166,18 @@ function updateMateTarget(id){
 function mateAction(op,k){
  initBreeding()
  switch(op){
+ case 'mateInherit':{
+  const prediction=k==='prediction'
+  const {a,b,mid,c}=prediction?{a:plan.father,b:plan.mother}:visiblePairs[+k]
+  const target=prediction?breeder.child(a,b):plan.target
+  $('#modal').innerHTML=`<div class="bar">${I('love',23)}<strong>遗传与突变 · ${html(speciesName(target))}</strong>${btn('cancel','关闭','tiny')}</div><div class="pad gap" id="inheritance">${inheritancePanel(a,b,target,prediction?[]:plan.traits,mid,c)}</div>`
+  $('#modal').showModal();$('#modal').scrollTop=0;icons();return
+ }
  case 'mateGallery':return openGallery()
  case 'mateBack':galleryPage=Math.max(0,galleryPage-1);return gallery()
  case 'mateMore':galleryPage++;return gallery()
  case 'mateClone':
-  view='pals';resetFilter();tab='clone';q=speciesName(plan.target);render();window.scrollTo(0,0);return
+  view='pals';resetFilter();petPage='basic';tab='create';q=speciesName(plan.target);active='species:'+plan.target;render();window.scrollTo(0,0);return
  case 'mateFor':
   if($('#modal').open)$('#modal').close()
   return updateMateTarget(k)

@@ -13,7 +13,7 @@ import struct
 import unicodedata
 import uuid
 
-from .catalog import ITEMS, PALS
+from .catalog import CATALOG, ITEMS, PALS
 
 _INT = struct.Struct("<i")
 _ZERO = bytes(16)
@@ -49,7 +49,7 @@ _COPY_FIELDS = frozenset("""
     FullStomach PassiveSkillList OwnedTime OwnerPlayerUId OldOwnerPlayerUIds SlotId
     GotStatusPointList GotExStatusPointList LastJumpedLocation LastNickNameModifierPlayerUid
     FriendshipPoint FriendshipOtomoSec FriendshipActiveOtomoSec FriendshipBasecampSec
-    NickName FilteredNickName Rank Rank_HP Rank_Attack Rank_Defence Rank_CraftSpeed
+    NickName FilteredNickName Rank Rank_HP Rank_Attack Rank_Defence Rank_CraftSpeed GotWorkSuitabilityAddRankList
 """.split())
 
 
@@ -451,7 +451,7 @@ def _moves(src, fields, name):
 def _pal_details(src, fields, row, curve):
     # A damaged or unknown optional field disables only the corresponding edit.
     row.update(sex=None, exp=None, levelMax=None, nickEditable=False,
-               actives=[], learned=[], requiredActives=[], activeEditable=False)
+               actives=[], learned=[], activeEditable=False)
     try:
         _field(fields, "Gender", "EnumProperty", "EPalGenderType")
         row["sex"] = _SEX.get(_string(src, fields, "Gender", "EnumProperty"))
@@ -469,12 +469,9 @@ def _pal_details(src, fields, row, curve):
         moves = _moves(src, fields, "EquipWaza")
         mastered = _moves(src, fields, "MasteredWaza")
         row["actives"] = moves
-        # MasteredWaza is sparse and can overlap EquipWaza. Do not promote a
-        # move into it or remove the only on-disk reference to that move.
+        # MasteredWaza is sparse and can overlap EquipWaza.
         row["learned"] = list(dict.fromkeys(moves + mastered))
-        row["requiredActives"] = [move for move in moves if move not in mastered]
-        row["activeEditable"] = (row["editable"] and 1 <= len(moves) <= 3
-                                 and len({m.casefold() for m in moves}) == len(moves))
+        row["activeEditable"] = row["editable"] and len(moves) <= 3
     except ValueError:
         pass
     try:
@@ -593,8 +590,25 @@ class _Snapshot:
             chests = {}
         self._read_items(bags, chests)
 
+    def _pal_row(self, token, fields, container, idx):
+        from .basework import read_jobs
+        src = self.src
+        row = {"key": token, "container": container, "slot": idx + 1,
+               "id": _string(src, fields, "CharacterID"),
+               "nick": _string(src, fields, "NickName", "StrProperty") if "NickName" in fields else "",
+               "level": _byte(src, fields, "Level", 1),
+               "passives": _passives(src, fields), "cloneable": False}
+        row["editable"] = _editable_pal(src, fields, row["id"], row["passives"])
+        _pal_details(src, fields, row, self.curve)
+        read_jobs(src, fields, row, self.curve)
+        for field, name in _TALENTS.items():
+            row[field] = _byte(src, fields, name)
+        return row
+
     def _read_pals(self, boxes, host_id):
         src = self.src
+        self.storage_id = next((uid for uid, kind in boxes.items() if kind == "storage"), None)
+        self.can_create = False
         slots, self.storage = _pal_slots(src, self.world, boxes)
         wanted = {pair for pair in slots.values() if pair[1] != _ZERO}
         host_found = False
@@ -622,17 +636,10 @@ class _Snapshot:
                 continue
             token = "pal:" + instance.hex()
             _check(token not in self.pals)
-            row = {"key": token, "container": boxes[uid], "slot": idx + 1,
-                   "id": _string(src, fields, "CharacterID"),
-                   "nick": _string(src, fields, "NickName", "StrProperty") if "NickName" in fields else "",
-                   "level": _byte(src, fields, "Level", 1),
-                   "passives": _passives(src, fields), "cloneable": False}
-            row["editable"] = _editable_pal(src, fields, row["id"], row["passives"])
-            _pal_details(src, fields, row, self.curve)
-            for field, name in _TALENTS.items():
-                row[field] = _byte(src, fields, name)
+            row = self._pal_row(token, fields, boxes[uid], idx)
             self.pals[token] = (row, fields, record["SaveParameter"], value["RawData"])
             if (row["editable"] and _valid_passives(row["passives"])
+                    and ("GotWorkSuitabilityAddRankList" not in fields or row["jobsEditable"])
                     and self.storage and boxes[uid] == "storage" and idx in self.storage.records
                     and tuple(record) == ("SaveParameter",) and raw.end - raw.pos == 24):
                 try:
@@ -644,17 +651,24 @@ class _Snapshot:
         _check(host_found, "角色与世界不匹配，找不到本地房主")
         if len(self.pals) != len(wanted):
             self.warnings.append("部分帕鲁与终端或队伍的归属不一致，已略过")
-        if self.storage:
+        if self.storage or "BaseCampSaveData" in self.world:
             try:
                 self.guild = _guild(src, self.world, self.group)
             except ValueError:
-                self.warnings.append("公会记录无法验证，已停用帕鲁复制")
-            if (self.guild and self.storage.vacancies and (_HOST, host_id) in self.guild.members
+                self.warnings.append("公会记录无法验证，已停用帕鲁新增、复制和据点读取")
+            if (self.guild and self.storage and self.storage.vacancies and (_HOST, host_id) in self.guild.members
                     and len(slots) == len(wanted) == len(self.pals)):
+                self.can_create = self.curve is not None
                 for token, (_, _, trailer) in self.templates.items():
                     if (trailer == bytes(4) + self.group + bytes(4)
                             and (_HOST, bytes.fromhex(token[4:])) in self.guild.members):
                         self.pals[token][0]["cloneable"] = True
+        if "BaseCampSaveData" in self.world:
+            from .basework import base_workers
+            try:
+                self.pals.update(base_workers(self, host_id, boxes))
+            except ValueError:
+                self.warnings.append("无法核实据点、角色与公会关联，已略过在岗帕鲁")
 
     def _read_items(self, bags, chests):
         src = self.src
@@ -724,9 +738,11 @@ def inspect(level: bytes, host: bytes) -> dict:
         return sorted((entry[0] for entry in index.values()),
                       key=lambda row: (row["container"], row.get("box", 0), row["slot"]))
 
+    pals = sorted(rows(snapshot.pals), key=lambda p: {"party": 0, "storage": 1, "base": 2}[p["container"]])
     return {"items": rows(snapshot.items), "empty": rows(snapshot.empty),
             "cloneSlots": len(snapshot.storage.vacancies) if snapshot.storage and snapshot.guild else 0,
-            "pals": rows(snapshot.pals), "warnings": snapshot.warnings}
+            "createLevelMax": len(snapshot.curve) - 1 if snapshot.can_create else None,
+            "pals": pals, "warnings": snapshot.warnings}
 
 
 def _name(value):
@@ -795,14 +811,15 @@ def _nickname(value):
 
 _PAL_ORDER = ("Level", *_RANKS.values(), "Exp", "IsRarePal", "NickName", "FilteredNickName",
               "EquipWaza", "MasteredWaza", "Hp", "Talent_HP", "Talent_Shot", "Talent_Defense",
-              "PassiveSkillList", "OwnedTime", "OwnerPlayerUId", "SlotId", "LastNickNameModifierPlayerUid",
+              "PassiveSkillList", "OwnedTime", "OwnerPlayerUId", "SlotId", "GotWorkSuitabilityAddRankList",
+              "LastNickNameModifierPlayerUid",
               "FriendshipPoint")
 
 
 def _edit_pal(snapshot, patches, token, values, skills):
     row, fields, parameter, raw = snapshot.pals[token]
     _check(row["editable"], "未确认的角色、导入角色或异常词条仅支持查看")
-    _check(values.keys() <= _TALENTS.keys() | _RANKS.keys() | {"nick", "level", "actives", "passives"},
+    _check(values.keys() <= _TALENTS.keys() | _RANKS.keys() | {"nick", "level", "actives", "passives", "jobs"},
            "帕鲁修改字段无效")
     sizes = (parameter.size_pos, raw.data, raw.size_pos,
              snapshot.world["CharacterSaveParameterMap"].size_pos, snapshot.root.size_pos)
@@ -820,6 +837,9 @@ def _edit_pal(snapshot, patches, token, values, skills):
             additions[name] = (_name(name) + _name(kind) + _INT.pack(len(data)) + bytes(4)
                                + inner + b"\0" + data)
 
+    if "jobs" in values:
+        from .basework import edit_jobs
+        edit_jobs(snapshot.src, fields, row, values["jobs"], field)
     if "nick" in values:
         _check(row["nickEditable"], "该角色的昵称无法安全修改")
         nick = _nickname(values["nick"])
@@ -846,13 +866,30 @@ def _edit_pal(snapshot, patches, token, values, skills):
                 field(name, "ByteProperty", bytes([value + base]) if value else None, _NONE)
     if "actives" in values:
         names = values["actives"]
+        available = set(row["learned"]).union(CATALOG["actives"])
         _check(row["activeEditable"] and isinstance(names, list) and 1 <= len(names) <= 3
-               and all(type(name) is str and name in row["learned"] for name in names)
+               and all(type(name) is str and name in available for name in names)
                and len({name.casefold() for name in names}) == len(names),
-               "只可装备本帕鲁已有的 1 到 3 个主动技能，且不能重复")
-        _check(set(row["requiredActives"]).issubset(names),
-               "没有独立学习记录的主动技能可以换位，不能卸下")
+               "请选择 1 至 3 个图鉴内或已学会的主动技能，且不能重复")
         if names != row["actives"]:
+            # Keep unequipped moves available even if their only prior
+            # reference was EquipWaza. Record newly taught moves explicitly.
+            mastered = _moves(snapshot.src, fields, "MasteredWaza")
+            selected = {m.casefold() for m in names}
+            known = {m.casefold() for m in row["learned"]}
+            keep = [m for m in row["actives"] if m.casefold() not in selected]
+            keep.extend(m for m in names if m.casefold() not in known)
+            present = {m.casefold() for m in mastered}
+            extra = []
+            for name in keep:
+                if name.casefold() not in present:
+                    extra.append(name)
+                    present.add(name.casefold())
+            if extra:
+                learned = mastered + extra
+                _check(len(learned) <= 512, "主动技能学习记录过长")
+                data = _INT.pack(len(learned)) + b"".join(_name(_WAZA + name) for name in learned)
+                field("MasteredWaza", "ArrayProperty", data, _name("EnumProperty"))
             data = _INT.pack(len(names)) + b"".join(_name(_WAZA + name) for name in names)
             field("EquipWaza", "ArrayProperty", data, _name("EnumProperty"))
     for key, name in _TALENTS.items():
@@ -864,7 +901,7 @@ def _edit_pal(snapshot, patches, token, values, skills):
     if "passives" in values and values["passives"] != row["passives"]:
         names = values["passives"]
         _check(_valid_passives(names) and all(name == "None" or name in skills for name in names),
-               "仅支持可编辑帕鲁已拥有的词条，最多 4 格且非空词条不能重复")
+               "请从被动词条图鉴中选择，最多 4 格且非空词条不能重复")
         data = _INT.pack(len(names)) + b"".join(_name(name) for name in names)
         field("PassiveSkillList", "ArrayProperty", data, _name("NameProperty"))
 
@@ -879,8 +916,10 @@ def _edit_pal(snapshot, patches, token, values, skills):
                 patches.replace(pos, pos, additions[name], *sizes)
 
 
-def _clone(snapshot, patches, host, tokens, seed):
+def _clone(snapshot, patches, host, tokens, seed, changes):
     """Create a new instance, its storage slot and its membership together."""
+    from . import newpal
+
     storage, guild = snapshot.storage, snapshot.guild
     _check(storage and guild and len(tokens) <= len(storage.vacancies), "终端空位不足或无法核实公会信息")
     _check(seed is None or type(seed) is str, "复制标识无效")
@@ -889,23 +928,31 @@ def _clone(snapshot, patches, host, tokens, seed):
     world = snapshot.world
     characters = world["CharacterSaveParameterMap"]
     result = {}
-    for token, (idx, pos) in zip(sorted(tokens), storage.vacancies):
-        template, slot, _ = snapshot.templates[token]
-        _check(_only_known_refs(src, host, token), "该帕鲁还关联其他数据，无法安全复制")
+    def order(token):
+        return (0, int(token[7:])) if token.startswith("create:") else (1, token)
+
+    for token, (idx, pos) in zip(sorted(tokens, key=order), storage.vacancies):
         new = uuid.uuid5(namespace, token).bytes
         new_token = "pal:" + new.hex()
         _check(new not in src and new not in host and new_token not in result, "帕鲁编号冲突")
-        patches.replace(characters.end, characters.end, template.copy(src, new, idx),
+        if token.startswith("create:"):
+            character, slot_data, expected = newpal.build(snapshot, changes[token], new, idx)
+        else:
+            template, slot, _ = snapshot.templates[token]
+            _check(_only_known_refs(src, host, token), "该帕鲁还关联其他数据，无法安全复制")
+            character, slot_data = template.copy(src, new, idx), slot.copy(src, new, idx)
+            expected = snapshot.pals[token][0]
+        patches.replace(characters.end, characters.end, character,
                         characters.size_pos, snapshot.root.size_pos)
         patches.deltas[characters.data + 4] += 1
-        patches.replace(pos, pos, slot.copy(src, new, idx), storage.inner.size_pos,
+        patches.replace(pos, pos, slot_data, storage.inner.size_pos,
                         storage.slots.size_pos, world["CharacterContainerSaveData"].size_pos,
                         snapshot.root.size_pos)
         patches.deltas[storage.slots.data] += 1
         patches.replace(guild.insert_at, guild.insert_at, _HOST + new, guild.raw.data,
                         guild.raw.size_pos, world["GroupSaveDataMap"].size_pos, snapshot.root.size_pos)
         patches.deltas[guild.count_at] += 1
-        result[new_token] = (idx, snapshot.pals[token][0])
+        result[new_token] = (idx, expected)
     return result
 
 
@@ -918,6 +965,7 @@ def apply(level: bytes, host: bytes, changes: dict, seed: str | None = None) -> 
     patches = _Patches()
     skills = {name for row, *_ in snapshot.pals.values() if row["editable"]
               for name in row["passives"] if name != "None"}
+    skills.update(CATALOG["passives"])
     existing = {row["id"] for row, _ in snapshot.items.values() if row["container"] == "key"}
     additions = []
     clones = []
@@ -938,6 +986,9 @@ def apply(level: bytes, host: bytes, changes: dict, seed: str | None = None) -> 
                 _check(amount == 1 and item_id not in existing, "每件伙伴装备只能拥有一件")
                 existing.add(item_id)
             additions.append((pos, row["slot"] - 1, item_id, amount, slots, inner))
+        elif re.fullmatch(r"create:[0-9]{1,12}", token):
+            _check(snapshot.can_create, "无法核实存档版本、终端空位或公会关联，暂不能创建帕鲁")
+            clones.append(token)
         elif token in snapshot.pals:
             if "clone" in values:
                 _check(len(values) == 1 and values["clone"] is True and snapshot.pals[token][0]["cloneable"],
@@ -953,7 +1004,7 @@ def apply(level: bytes, host: bytes, changes: dict, seed: str | None = None) -> 
         patches.replace(pos, pos, data, inner.size_pos, slots.size_pos,
                         snapshot.world["ItemContainerSaveData"].size_pos, snapshot.root.size_pos)
 
-    new_pals = _clone(snapshot, patches, host, clones, seed) if clones else {}
+    new_pals = _clone(snapshot, patches, host, clones, seed, changes) if clones else {}
     result = patches.build(level)
     check = _Snapshot(result, host)
     _check(len(check.items) == len(snapshot.items) + len(additions)
@@ -962,15 +1013,17 @@ def apply(level: bytes, host: bytes, changes: dict, seed: str | None = None) -> 
         instance = bytes.fromhex(token[4:])
         row = check.pals[token][0]
         _check(check.guild and (_HOST, instance) in check.guild.members and result.count(instance) == 3
-               and row == dict(source, key=token, slot=idx + 1, cloneable=row["cloneable"]),
-               "复制后帕鲁的属性、终端或公会关联校验失败")
+               and all(row.get(k) == v for k, v in
+                       dict(source, key=token, slot=idx + 1, cloneable=row["cloneable"]).items()),
+               "新增帕鲁的属性、终端或公会关联校验失败")
     for token, values in changes.items():
         if token in clones:
             continue
         if token in snapshot.pals:
             row = check.pals[token][0]
             original = snapshot.pals[token][0]
-            _check(set(row["learned"]) == set(original["learned"]), "帕鲁主动技能回读不一致")
+            expected = {name.casefold() for name in original["learned"] + values.get("actives", [])}
+            _check({name.casefold() for name in row["learned"]} == expected, "帕鲁主动技能回读不一致")
             if "level" in values and values["level"] != original["level"]:
                 _check(row["exp"] == snapshot.curve[values["level"]], "帕鲁等级与累计经验不匹配")
             if "nick" in values and values["nick"] != original["nick"]:

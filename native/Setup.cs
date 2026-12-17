@@ -14,13 +14,13 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("帕鲁工坊")]
 [assembly: AssemblyProduct("PalWorkshop")]
-[assembly: AssemblyVersion("0.9.0.3")]
-[assembly: AssemblyFileVersion("0.9.0.3")]
-[assembly: AssemblyInformationalVersion("0.9.0-rc.3")]
+[assembly: AssemblyVersion("0.9.0.4")]
+[assembly: AssemblyFileVersion("0.9.0.4")]
+[assembly: AssemblyInformationalVersion("0.9.0-rc.4")]
 
 internal static class Setup
 {
-    const string Version = "0.9.0-rc.3";
+    const string Version = "0.9.0-rc.4";
     const string MainExe = "PalWorkshop.exe";
     const string RemoveExe = "Uninstall.exe";
     const string Manifest = ".palworkshop-files";

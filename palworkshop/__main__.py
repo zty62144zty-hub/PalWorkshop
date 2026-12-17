@@ -26,6 +26,9 @@ def call(store,req):
     op = req.get("op")
     if op=="list":
         return dict(worlds=store.worlds(),version=__version__,runtimeWarning=codec.runtime_warning())
+    if op=="hotkeys":
+        from .hotkeys import manage
+        return manage(req)
     if op=="catalog":
         return dict(**catalog.CATALOG,add={c:[k for k in catalog.ITEMS if level.addable(k,c)] for c in ("bag","key")})
     if op=="icons":

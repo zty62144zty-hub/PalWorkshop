@@ -82,7 +82,7 @@ function createBreeder(speciesDb, breedingData) {
     }
     return reverse.get(target)
   }
-  return {species, normalize, power, male, sex, ordered, child, parents}
+  return {species, normalize, power, priority:id=>rows[normalize(id)]?.priority??null, male, sex, ordered, child, parents}
 }
 
 if (typeof module !== 'undefined' && module.exports) module.exports = {createBreeder}
