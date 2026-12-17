@@ -1,8 +1,9 @@
 import struct
 import unittest
+from unittest.mock import patch
 import zlib
 
-from palworkshop.codec import decode, describe, encode
+from palworkshop.codec import decode, describe, encode, runtime_warning
 
 
 BLOCK = 256 * 1024
@@ -31,6 +32,20 @@ def fixtures():
 
 
 class TestCodec(unittest.TestCase):
+    def test_decoder_diagnostics(self):
+        self.assertIsNone(runtime_warning())
+        payload = fixtures()["PlM1"]
+        with patch("builtins.__import__", side_effect=ImportError("DLL load failed")):
+            warning = runtime_warning()
+            self.assertIn("MSVCP140.dll", warning)
+            self.assertIn("https://aka.ms/vc14/vc_redist.x64.exe", warning)
+            with self.assertRaisesRegex(RuntimeError, "Visual C\\+\\+ x64"):
+                decode(payload)
+            self.assertEqual(decode(fixtures()["PlZ1"]), RAW)
+        with patch("builtins.__import__", side_effect=ModuleNotFoundError("ooz")):
+            self.assertIn("pyooz", runtime_warning())
+            self.assertNotIn("MSVCP140", runtime_warning())
+
     def test_round_trip(self):
         for kind, original in fixtures().items():
             with self.subTest(kind=kind):

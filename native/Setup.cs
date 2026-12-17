@@ -6,6 +6,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -13,13 +14,13 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("帕鲁工坊")]
 [assembly: AssemblyProduct("PalWorkshop")]
-[assembly: AssemblyVersion("0.9.0.1")]
-[assembly: AssemblyFileVersion("0.9.0.1")]
-[assembly: AssemblyInformationalVersion("0.9.0-rc.1")]
+[assembly: AssemblyVersion("0.9.0.2")]
+[assembly: AssemblyFileVersion("0.9.0.2")]
+[assembly: AssemblyInformationalVersion("0.9.0-rc.2")]
 
 internal static class Setup
 {
-    const string Version = "0.9.0-rc.1";
+    const string Version = "0.9.0-rc.2";
     const string MainExe = "PalWorkshop.exe";
     const string RemoveExe = "Uninstall.exe";
     const string Manifest = ".palworkshop-files";
@@ -86,7 +87,7 @@ internal static class Setup
         return files;
     }
 
-    static void Shortcuts(bool create)
+    static void Shortcuts(bool create, Dictionary<string, byte[]> removed = null)
     {
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true));
         foreach (var folder in new [] { Environment.SpecialFolder.Programs, Environment.SpecialFolder.DesktopDirectory })
@@ -98,7 +99,13 @@ internal static class Setup
             if (!create && !File.Exists(file)) continue;
             dynamic shortcut = shell.CreateShortcut(file);
             if (File.Exists(file) && !Compare.Equals((string)shortcut.TargetPath, Launcher)) continue;
-            if (!create) { File.Delete(file); continue; }
+            if (!create)
+            {
+                byte[] previous = removed == null ? null : File.ReadAllBytes(file);
+                File.Delete(file);
+                if (removed != null) removed.Add(file, previous);
+                continue;
+            }
             shortcut.TargetPath = Launcher;
             shortcut.WorkingDirectory = Root;
             shortcut.Arguments = "";
@@ -137,6 +144,13 @@ internal static class Setup
         }
     }
 
+    static void Move(string from, string to, string relative)
+    {
+        string dst = ManagedPath(to, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(dst));
+        File.Move(ManagedPath(from, relative), dst);
+    }
+
 #if UNINSTALLER
     const string Action = "卸载";
     const string Details = "将移除程序和快捷方式。你的存档、备份和个人设置会保留。";
@@ -147,29 +161,125 @@ internal static class Setup
             throw new IOException("请从 Windows 已安装的应用中卸载帕鲁工坊。");
         var files = Existing();
         if (files.Count == 0) throw new IOException("未找到安装记录。");
-        foreach (string file in files)
-        {
-            if (Compare.Equals(file, RemoveExe) || Compare.Equals(file, Manifest)) continue;
-            string managed = ManagedPath(Root, file);
-            if (File.Exists(managed)) File.Delete(managed);
-        }
-        Shortcuts(false);
-        // A running image cannot be deleted on Windows. Move only this small
-        // uninstaller to the user's temporary directory for ordinary cleanup.
         string temp = Path.GetTempPath();
         if (!Compare.Equals(Path.GetPathRoot(temp), Path.GetPathRoot(Root)))
             temp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp");
-        Directory.CreateDirectory(temp);
-        string retired = Path.Combine(temp, "PalWorkshop-removed-" + Guid.NewGuid().ToString("N") + ".exe");
-        File.Move(self, retired);
-        try { RemoveRegistration(); }
-        catch { File.Move(retired, self); throw; }
-        File.Delete(ManagedPath(Root, Manifest));
-        TrimFolders(Root, files);
+        RetireFiles(Root, temp, files, delegate(Dictionary<string, byte[]> removed) {
+            Shortcuts(false, removed);
+            RemoveRegistration();
+        });
+    }
+
+    // Keep every file recoverable until all moves, shortcuts and registration succeed.
+    internal static void RetireFiles(string root, string temp, List<string> files,
+                                    Action<Dictionary<string, byte[]>> unregister)
+    {
+        string self = ManagedPath(root, RemoveExe);
+        var candidates = new List<string>();
+        foreach (string file in files)
+        {
+            if (Compare.Equals(file, RemoveExe)) continue;
+            string path = ManagedPath(root, file);
+            if (!File.Exists(path)) continue;
+            try
+            {
+                if ((File.GetAttributes(path) & FileAttributes.ReadOnly) != 0)
+                    throw new IOException("文件只读，请检查后重试。\n" + file);
+                using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None)) { }
+            }
+            catch (IOException ex)
+            {
+                throw new IOException("文件正被占用或无法访问，请关闭相关程序后重试。\n" + file, ex);
+            }
+            candidates.Add(file);
+        }
+        string work = Path.Combine(temp, "PalWorkshop-removed-" + Guid.NewGuid().ToString("N"));
+        NoLinks(work);
+        Directory.CreateDirectory(work);
+        var moved = new List<string>();
+        var removed = new Dictionary<string, byte[]>(Compare);
+        bool selfMoved = false;
+        try
+        {
+            foreach (string file in candidates)
+            {
+                Move(root, work, file);
+                moved.Add(file);
+            }
+            // Windows cannot delete a running executable. Leave only this small
+            // uninstaller in the user temp folder after a successful removal.
+            File.Move(self, work + ".exe");
+            selfMoved = true;
+            unregister(removed);
+        }
+        catch (Exception original)
+        {
+            var failures = new List<Exception>();
+            if (selfMoved)
+            {
+                try { File.Move(work + ".exe", self); }
+                catch (Exception e) { failures.Add(e); }
+            }
+            foreach (string file in moved.AsEnumerable().Reverse())
+            {
+                try { Move(work, root, file); }
+                catch (Exception e) { failures.Add(e); }
+            }
+            foreach (var entry in removed)
+            {
+                try
+                {
+                    using (var stream = File.Open(entry.Key, FileMode.CreateNew, FileAccess.Write))
+                        stream.Write(entry.Value, 0, entry.Value.Length);
+                }
+                catch (Exception e) { failures.Add(e); }
+            }
+            if (failures.Count != 0)
+            {
+                failures.Add(original);
+                throw new IOException("卸载中断，部分文件无法还原。请保留临时目录。\n" + work,
+                                      new AggregateException(failures));
+            }
+            TryTrim(work, candidates);
+            throw;
+        }
+        // An unrelated program can lock a staged file after commit. It is now
+        // only a temporary file, so this must not cause a second uninstall.
+        foreach (string file in moved)
+        {
+            try { File.Delete(ManagedPath(work, file)); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        TryTrim(work, candidates);
+        TryTrim(root, files);
+    }
+
+    static void TryTrim(string folder, IEnumerable<string> files)
+    {
+        try { TrimFolders(folder, files); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 #else
     const string Action = "安装";
     const string Details = "仅为当前用户安装，并创建开始菜单和桌面快捷方式。请先关闭旧版工坊。";
+    const string RuntimeUrl = "https://aka.ms/vc14/vc_redist.x64.exe";
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr LoadLibraryEx(string name, IntPtr reserved, uint flags);
+    [DllImport("kernel32.dll")]
+    static extern bool FreeLibrary(IntPtr module);
+
+    internal static bool HasCppRuntime()
+    {
+        // Restrict the lookup to System32. Never probe the download or working directory.
+        IntPtr module = LoadLibraryEx("MSVCP140.dll", IntPtr.Zero, 0x00000800);
+        if (module == IntPtr.Zero) return false;
+        FreeLibrary(module);
+        return true;
+    }
+
     static List<string> Extract(string target)
     {
         if (String.IsNullOrWhiteSpace(target)) throw new ArgumentException("请指定空文件夹。");
@@ -208,13 +318,6 @@ internal static class Setup
             }
         }
         return files;
-    }
-
-    static void Move(string from, string to, string relative)
-    {
-        string dst = ManagedPath(to, relative);
-        Directory.CreateDirectory(Path.GetDirectoryName(dst));
-        File.Move(ManagedPath(from, relative), dst);
     }
 
     static void Register()
@@ -330,6 +433,23 @@ internal static class Setup
                 BackColor = Color.FromArgb(187, 61, 112), ForeColor = Color.White };
             go.FlatAppearance.BorderSize = 0;
             form.Controls.AddRange(new Control[] { title, version, info, path, progress, cancel, go });
+#if !UNINSTALLER
+            var runtimeLink = new LinkLabel { Text = "从微软官网下载 Visual C++ x64 运行库",
+                Location = new Point(28, 174), Size = new Size(450, 32), Visible = false };
+            runtimeLink.LinkClicked += delegate
+            {
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(RuntimeUrl)
+                        { UseShellExecute = true });
+                }
+                catch (Win32Exception)
+                {
+                    MessageBox.Show(form, "请在浏览器中打开微软官方下载地址。\n" + RuntimeUrl);
+                }
+            };
+            form.Controls.Add(runtimeLink);
+#endif
             form.CancelButton = cancel;
             form.AcceptButton = go;
             int result = 2;
@@ -354,6 +474,11 @@ internal static class Setup
                 info.Text = "程序已移除。存档和备份已保留。";
 #else
                 info.Text = "从开始菜单或桌面打开帕鲁工坊即可使用。";
+                if (!HasCppRuntime())
+                {
+                    info.Text = "未检测到 MSVCP140.dll。读取新版存档前，请安装微软 Visual C++ x64 运行库。";
+                    runtimeLink.Visible = true;
+                }
 #endif
                 cancel.Visible = false;
                 go.Text = "完成";

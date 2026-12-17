@@ -15,7 +15,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "out"
-VERSION = "0.9.0-rc.1"
+VERSION = "0.9.0-rc.2"
 NAME = f"PalWorkshop-{VERSION}-win-x64"
 WHEEL = "pyooz-0.0.8-cp38-abi3-win_amd64.whl"
 SOURCE = "pyooz-0.0.8.tar.gz"
@@ -91,6 +91,8 @@ def dependencies(cache, payload):
     (licenses / "README.txt").write_text(
         "PalWorkshop and pyooz 0.0.8: see ../LICENSE and ../sources/.\n"
         "Python 3.12.10 embedded: see ../runtime/LICENSE.txt.\n"
+        "For pyooz on Windows, use the Microsoft Visual C++ x64 runtime: "
+        "https://aka.ms/vc14/vc_redist.x64.exe\n"
         "Microsoft WebView2 SDK 1.0.3537.50: see WebView2-LICENSE.txt and WebView2-NOTICE.txt.\n",
         encoding="utf-8",
     )
@@ -139,7 +141,7 @@ def application(payload):
         if VERSION not in (ROOT / file).read_text(encoding="utf-8"):
             raise ValueError(f"Version mismatch: {file}")
     native = [ROOT / "native" / file for file in ("Program.cs", "Setup.cs", "peach.ico")]
-    tests = sorted((ROOT / "tests").glob("test_*.py"))
+    tests = sorted((ROOT / "tests").glob("test_*.py")) + [ROOT / "tests/test_web.cjs"]
     write_zip(payload / "sources" / f"PalWorkshop-{VERSION}-src.zip",
               files + native + tests + [ROOT / "build.py"], ROOT)
 

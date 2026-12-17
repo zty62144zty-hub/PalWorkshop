@@ -62,11 +62,12 @@ def individual(player, instance):
     return guid("PlayerUId", player) + guid("InstanceId", instance)
 
 
-def player(storage=False):
+def player(storage=False, extra_reference=False):
     links = container("CommonContainerId", BAG) + container("EssentialContainerId", KEY)
     return gvas(True, guid("PlayerUId", HOST) + obj("IndividualId", "PalInstanceID", individual(HOST, PERSON))
                 + obj("InventoryInfo", "PalPlayerDataInventoryInfo", links)
-                + container("PalStorageContainerId" if storage else "OtomoCharacterContainerId", PARTY))
+                + container("PalStorageContainerId" if storage else "OtomoCharacterContainerId", PARTY)
+                + (blob(PAL, "FutureData") if extra_reference else b""))
 
 
 def item(idx, amount, name, dynamic=False):
@@ -90,7 +91,8 @@ def chest(builder, locked):
 
 
 def world(*, owner=HOST, builder=HOST, locked=False, index=0, duplicate=False,
-          storage=False, extra_reference=False):
+          storage=False, extra_reference=False, species="SheepBall", imported=None,
+          passives=("TestSkill", "SecondSkill")):
     bag = [item(0, 3, "Wood"), item(0 if duplicate else 3, 4, "Stone", dynamic=True)]
     items = mapping("ItemContainerSaveData", [
         (guid("ID", uid) + END, tag("SlotNum", "Int", i(capacity)) + array("Slots", "PalItemSlotSaveData", stack))
@@ -104,12 +106,14 @@ def world(*, owner=HOST, builder=HOST, locked=False, index=0, duplicate=False,
          + tag("SlotNum", "Int", i(2)) + array("Slots", "PalCharacterSlotSaveData", [slot]))
     ])
     nickname = "测试帕鲁"
-    pal = (guid("OwnerPlayerUId", owner) + tag("CharacterID", "Name", text("SheepBall"))
+    pal = (guid("OwnerPlayerUId", owner) + tag("CharacterID", "Name", text(species))
            + tag("NickName", "Str", i(-len(nickname) - 1) + nickname.encode("utf-16-le") + bytes(2))
            + obj("SlotId", "PalCharacterSlotId", container("ContainerId", PARTY) + tag("SlotIndex", "Int", i(index)))
            + tag("Talent_HP", "Byte", b"\x28", END)
            + tag("Talent_Shot", "Byte", b"\x14", END)
-           + tag("PassiveSkillList", "Array", i(2) + text("TestSkill") + text("SecondSkill"), text("NameProperty")))
+           + tag("PassiveSkillList", "Array", i(len(passives)) + b"".join(map(text, passives)), text("NameProperty")))
+    if imported is not None:
+        pal += tag("bImportedCharacter", "Bool", b"", bytes([imported]))
     guild = b""
     if storage:
         pal += (tag("Gender", "Enum", text("Male"), text("Gender"))
@@ -179,6 +183,68 @@ class TestLevel(unittest.TestCase):
             with self.assertRaises(ValueError):
                 level.inspect(self.src, host)
 
+    def test_read_only_characters_cannot_be_edited_or_cloned(self):
+        host = player(storage=True)
+        for attrs in (dict(species="Blacksmith01"), dict(species="GYM_BlackGriffon"),
+                      dict(species="BOSS_KingWhale_otomo"), dict(species="BOSS_FuturePal"),
+                      dict(imported=True), dict(passives=("A", "B", "C", "D", "E"))):
+            with self.subTest(attrs=attrs):
+                src = world(storage=True, **attrs)
+                row = level.inspect(src, host)["pals"][0]
+                self.assertFalse(row["editable"])
+                self.assertFalse(row["cloneable"])
+                for change in ({"hp": 90}, {"passives": []}, {"clone": True}):
+                    with self.assertRaises(ValueError):
+                        level.apply(src, host, {row["key"]: change})
+                # Read-only records must not prevent unrelated inventory edits.
+                level.apply(src, host, {self.empties[0]: {"id": "Wood", "count": 1}})
+
+    def test_known_normal_and_alpha_variants_remain_editable(self):
+        for species in ("Sheepball", "BOSS_SheepBall"):
+            src = world(species=species, imported=False)
+            row = level.inspect(src, self.host)["pals"][0]
+            self.assertTrue(row["editable"])
+            out = level.apply(src, self.host, {row["key"]: {"attack": 87}})
+            self.assertEqual(level.inspect(out, self.host)["pals"][0]["attack"], 87)
+
+    def test_duplicate_skills_can_be_preserved_but_not_introduced_or_cloned(self):
+        host = player(storage=True)
+        names = ["First", "FIRST", "SecondSkill"]
+        src = world(storage=True, passives=names)
+        row = level.inspect(src, host)["pals"][0]
+        self.assertTrue(row["editable"])
+        self.assertFalse(row["cloneable"])
+        key = row["key"]
+        for change in ({"attack": 60}, {"attack": 60, "passives": names}):
+            out = level.apply(src, host, {key: change})
+            updated = level.inspect(out, host)["pals"][0]
+            self.assertEqual(updated["attack"], 60)
+            self.assertEqual(updated["passives"], names)
+        for change in ({"passives": ["First", "FIRST"]}, {"clone": True}):
+            with self.assertRaises(ValueError):
+                level.apply(src, host, {key: change})
+        out = level.apply(src, host, {key: {"passives": ["First", "None", "SecondSkill"]}})
+        self.assertTrue(level.inspect(out, host)["pals"][0]["cloneable"])
+
+    def test_passive_holes_preserve_all_positions_and_do_not_count_as_skills(self):
+        names = ["TestSkill", "None", "SecondSkill", "None"]
+        src = world(passives=names)
+        row = level.inspect(src, self.host)["pals"][0]
+        self.assertTrue(row["editable"])
+        self.assertEqual(row["passives"], names)
+        key = row["key"]
+        self.assertEqual(level.apply(src, self.host, {key: {"passives": names}}), src)
+        expected = src.replace(tag("Talent_HP", "Byte", b"\x28", END), tag("Talent_HP", "Byte", b"d", END))
+        for change in ({"hp": 100}, {"hp": 100, "passives": names}):
+            self.assertEqual(level.apply(src, self.host, {key: change}), expected)
+        for replacement in (["None", "SecondSkill", "None", "TestSkill"], ["None", "TestSkill"], []):
+            out = level.apply(src, self.host, {key: {"passives": replacement}})
+            self.assertEqual(level.inspect(out, self.host)["pals"][0]["passives"], replacement)
+        for invalid in (["None", "TestSkill", "None", "TestSkill"], ["None"] * 5,
+                        ["None", "Unknown"], ["NONE"], [""], [None]):
+            with self.assertRaises(ValueError):
+                level.apply(src, self.host, {key: {"passives": invalid}})
+
     def test_clone_requires_storage_and_consistent_references(self):
         host, src = player(storage=True), world(storage=True)
         info = level.inspect(src, host)
@@ -199,8 +265,11 @@ class TestLevel(unittest.TestCase):
         self.assertIn(b"unrelated", result)
         with self.assertRaises(ValueError):
             level.apply(result, host, {key: {"clone": True}})
-        with self.assertRaises(ValueError):
-            level.apply(world(storage=True, extra_reference=True), host, edits)
+        for linked_src, linked_host in ((world(storage=True, extra_reference=True), host),
+                                        (src, player(storage=True, extra_reference=True))):
+            self.assertFalse(level.inspect(linked_src, linked_host)["pals"][0]["cloneable"])
+            with self.assertRaises(ValueError):
+                level.apply(linked_src, linked_host, edits)
         with self.assertRaises(ValueError):
             level.apply(src, host, {key: {"clone": True, "hp": 88}})
         with self.assertRaises(ValueError):

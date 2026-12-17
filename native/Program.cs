@@ -11,8 +11,8 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("帕鲁工坊")]
-[assembly: AssemblyVersion("0.9.0.1")]
-[assembly: AssemblyInformationalVersion("0.9.0-rc.1")]
+[assembly: AssemblyVersion("0.9.0.2")]
+[assembly: AssemblyInformationalVersion("0.9.0-rc.2")]
 
 sealed class Workshop : Form {
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -37,7 +37,7 @@ sealed class Workshop : Form {
         }
     }
     Workshop() {
-        Text = "帕鲁工坊  ·  Windows Steam  /  0.9.0 RC1";
+        Text = "帕鲁工坊  ·  Windows Steam  /  0.9.0 RC2";
         BackColor = Color.FromArgb(255,230,241);
         StartPosition = FormStartPosition.CenterScreen;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -86,8 +86,12 @@ sealed class Workshop : Form {
         try {
             if(IsDisposed) return;
             busy=true;
-            if(message=="\"openBackups\"") {
-                var path=Path.Combine(data,"Backups");
+            if(message=="\"openRuntime\"") {
+                Process.Start(new ProcessStartInfo("https://aka.ms/vc14/vc_redist.x64.exe") { UseShellExecute=true });
+                return;
+            }
+            if(message=="\"openBackups\"" || message=="\"openRescue\"") {
+                var path=Path.Combine(data,message=="\"openRescue\"" ? "Rescue" : "Backups");
                 Directory.CreateDirectory(path);
                 Process.Start(new ProcessStartInfo("explorer.exe","\""+path+"\"") { UseShellExecute=false });
                 return;

@@ -362,6 +362,42 @@ def _passives(src, fields):
     return names
 
 
+def _valid_passives(names, *, unique=True):
+    # "None" is an empty position in the game's NameProperty array, not a skill.
+    if not isinstance(names, list) or len(names) > 4:
+        return False
+    seen = set()
+    for name in names:
+        if not isinstance(name, str) or not name or not name.isascii() or "\0" in name:
+            return False
+        if name == "None":
+            continue
+        key = name.casefold()
+        if key == "none" or (unique and key in seen):
+            return False
+        seen.add(key)
+    return True
+
+
+def _editable_pal(src, fields, species, passives):
+    # The owner's containers can also hold captured NPCs and special characters.
+    # Only regular catalogue entries and their identified alpha variants qualify.
+    # Preserve existing duplicate skills when only changing talents. Do not
+    # propagate them to a newly created character or a replacement skill list.
+    if (species.casefold().removeprefix("boss_") not in _SPECIES
+            or not _valid_passives(passives, unique=False)):
+        return False
+    imported = fields.get("bImportedCharacter")
+    return imported is None or (imported.kind == "BoolProperty" and imported.size == 0
+                                and src[imported.size_pos:imported.data] == bytes(10))
+
+
+def _only_known_refs(src, host, token):
+    # The character map, storage slot and guild are the three known references.
+    instance = bytes.fromhex(token[4:])
+    return instance not in host and src.count(instance) == 3
+
+
 def _chests(src, world, group):
     """Host-built standard chests only. Never scan all item containers as storage."""
     if not group or group == _ZERO or "MapObjectSaveData" not in world:
@@ -474,10 +510,12 @@ class _Snapshot:
                    "nick": _string(src, fields, "NickName", "StrProperty") if "NickName" in fields else "",
                    "level": _byte(src, fields, "Level", 1),
                    "passives": _passives(src, fields), "cloneable": False}
+            row["editable"] = _editable_pal(src, fields, row["id"], row["passives"])
             for field, name in _TALENTS.items():
                 row[field] = _byte(src, fields, name)
             self.pals[token] = (row, fields, record["SaveParameter"], value["RawData"])
-            if (self.storage and boxes[uid] == "storage" and idx in self.storage.records
+            if (row["editable"] and _valid_passives(row["passives"])
+                    and self.storage and boxes[uid] == "storage" and idx in self.storage.records
                     and tuple(record) == ("SaveParameter",) and raw.end - raw.pos == 24):
                 try:
                     template = _template(src, key, value, fields, slot, row["id"])
@@ -558,6 +596,11 @@ class _Snapshot:
 
 def inspect(level: bytes, host: bytes) -> dict:
     snapshot = _Snapshot(level, host)
+    # Apply the same reference check as a clone request before showing templates.
+    # Regular writes do not need to rescan the full world for every candidate.
+    for row, *_ in snapshot.pals.values():
+        if row["cloneable"]:
+            row["cloneable"] = _only_known_refs(level, host, row["key"])
 
     def rows(index):
         return sorted((entry[0] for entry in index.values()),
@@ -620,6 +663,7 @@ def _amount(value, item_id):
 
 def _edit_pal(snapshot, patches, token, values, skills):
     row, fields, parameter, raw = snapshot.pals[token]
+    _check(row["editable"], "未确认的角色、导入角色或异常词条仅支持查看")
     _check(values.keys() <= _TALENTS.keys() | {"passives"}, "帕鲁修改字段无效")
     for key, name in _TALENTS.items():
         if key in values:
@@ -630,10 +674,8 @@ def _edit_pal(snapshot, patches, token, values, skills):
     if "passives" not in values or values["passives"] == row["passives"]:
         return
     names = values["passives"]
-    _check(isinstance(names, list) and len(names) <= 4
-           and all(isinstance(name, str) and name in skills for name in names)
-           and len({name.casefold() for name in names}) == len(names),
-           "仅支持当前帕鲁已拥有的词条，最多 4 条且不能重复")
+    _check(_valid_passives(names) and all(name == "None" or name in skills for name in names),
+           "仅支持可编辑帕鲁已拥有的词条，最多 4 格且非空词条不能重复")
     data = _INT.pack(len(names)) + b"".join(_name(name) for name in names)
     sizes = (parameter.size_pos, raw.data, raw.size_pos,
              snapshot.world["CharacterSaveParameterMap"].size_pos, snapshot.root.size_pos)
@@ -658,10 +700,7 @@ def _clone(snapshot, patches, host, tokens, seed):
     result = {}
     for token, (idx, pos) in zip(sorted(tokens), storage.vacancies):
         template, slot, _ = snapshot.templates[token]
-        old = bytes.fromhex(token[4:])
-        # Only the map key, slot and guild may refer to the template. Unknown
-        # relationships cannot be preserved by this narrowly scoped operation.
-        _check(src.count(old) == 3 and old not in host, "该帕鲁还关联其他数据，无法安全复制")
+        _check(_only_known_refs(src, host, token), "该帕鲁还关联其他数据，无法安全复制")
         new = uuid.uuid5(namespace, token).bytes
         new_token = "pal:" + new.hex()
         _check(new not in src and new not in host and new_token not in result, "帕鲁编号冲突")
@@ -686,8 +725,8 @@ def apply(level: bytes, host: bytes, changes: dict, seed: str | None = None) -> 
         return level
     snapshot = _Snapshot(level, host)
     patches = _Patches()
-    skills = {name for row, *_ in snapshot.pals.values() for name in row["passives"]
-              if name and name.isascii() and name != "None" and "\0" not in name}
+    skills = {name for row, *_ in snapshot.pals.values() if row["editable"]
+              for name in row["passives"] if name != "None"}
     existing = {row["id"] for row, _ in snapshot.items.values() if row["container"] == "key"}
     additions = []
     clones = []

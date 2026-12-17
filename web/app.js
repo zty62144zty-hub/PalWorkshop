@@ -16,6 +16,7 @@ let rid=0, timer, blocked=false, world, data, worlds=[], db, version, view='home
 const cache=new Map(), itemIds=new Map(), palIds=new Map()
 const size=12
 const count=()=>Object.keys(field).length+Object.keys(changes).length
+let rescue=null,runtimeWarning=null
 let classic=localStorage.getItem('palette')==='classic'
 const theme=()=>document.documentElement.classList.toggle('classic',classic)
 theme()
@@ -80,19 +81,19 @@ async function icons(){
  }
 }
 function header(){
- $('#header').innerHTML=`${btn('home','<img src="peach-mark.svg" alt="">帕鲁工坊','logo')}<nav>${pages.map(([v,icon,title])=>btn(v,I(icon,23)+title,v===view?'active':'',v!=='home'&&!data)).join('')}</nav>${btn('theme',I('heart',18)+(classic?'桃桃像素':'经典 UI'),'tiny')}${btn('preview',I('box',22)+`预览改动${count()?' · '+count():''}`,'mint',!count())}`
+ $('#header').innerHTML=`${btn('home','<img src="peach-mark.svg" alt="">帕鲁工坊','logo')}<nav>${pages.map(([v,icon,title])=>btn(v,I(icon,23)+title,v===view?'active':'',!['home','backup'].includes(v)&&!data)).join('')}</nav>${btn('theme',I('heart',18)+(classic?'桃桃像素':'经典 UI'),'tiny')}${btn('preview',I('box',22)+`预览改动${count()?' · '+count():''}`,'mint',!count())}`
 }
 const badge=()=>`<select id="world" aria-label="选择世界">${worlds.map(w=>option(w.key,w.name+' · '+w.suffix,world?.key)).join('')}</select>`
 function home(){
- const choose=worlds.length?worlds.map(w=>`<div class="row flex ${w.key===world?.key?'selected':''}"><div class="grow wrap"><h3>${html(w.name)}</h3><small>${html(w.player||'房主')} · Lv.${w.level??'–'} · ${html(w.suffix)}<br>${html(w.modified)}</small></div>${btn('world:'+w.key,w.pending?'恢复中断':w===world&&data?'已载入':w.host?'载入':'缺少房主','tiny',!w.host||w===world&&!!data&&!w.pending)}</div>`).join(''):empty('没有找到本机 Steam 单机世界。请先在游戏中建立世界，保存并退出游戏。')
+ const choose=worlds.length?worlds.map(w=>`<div class="row flex ${w.key===world?.key?'selected':''}"><div class="grow wrap"><h3>${html(w.name)}</h3><small>${html(w.archived?'仅存备份':w.pending?'中断待处理':w.missing?'文件缺失':w.player||'房主')} · ${html(w.suffix)}<br>${html(w.modified)}</small></div><div class="gap">${w.host&&!w.archived&&!w.pending&&!w.missing?btn('world:'+w.key,w===world&&data?'已载入':'载入','tiny',w===world&&!!data):''}${btn('rescue:'+w.key,'存档救援','tiny mint')}</div></div>`).join(''):empty('没有找到本机 Steam 单机世界或历史备份。请先在游戏中建立世界，保存并退出游戏。')
  const head=`<div class="dash"><div class="gap wrap"><div><span class="tag">STEAM · WINDOWS</span> <small>v${html(version)}</small></div><h1>${html(world?.name||'选择一个世界')}</h1>${data?`<p>${html(world.player||'房主')}　Lv.${world.level??'–'}　·　第 ${world.day??'–'} 天<br>最近保存于 ${html(world.modified)}　${data.format}</p>`:'<p>读取本机存档，编辑单机或自己开房的世界。</p>'}<div class="buttons">${data?btn('items',I('bag',22)+' 打开背包','primary')+btn('backup','备份存档','mint'):btn('scan','重新扫描','mint')}</div></div><img src="peach-cat.svg" alt=""></div>`
  const warnings=(data?.warnings||[]).map(x=>`<div class="warn">${html(x)}</div>`).join('')
  const metrics=data?`<div class="metrics">${[['items','bag','物品格',data.items.length],['pals','heart','自有帕鲁',data.pals.length],['rates','settings','可调参数',data.fields.length]].map(([link,i,t,n])=>btn(link,`<span>${I(i,23)} ${t}</span><b>${n}</b>`)).join('')}</div>`:''
  const points=data?.fields.filter(f=>f.integer)||[]
- return `<div class="split"><div class="stack">${panel('control','房主控制台',`<div class="gap">${head}${metrics}${warnings}${points.length?`<h2>${I('twinkle',24)} 房主科技</h2><div class="fields">${points.map(fieldRow).join('')}</div>`:''}</div>`)}${panel('save','使用须知',`<div class="gap"><p>1. 完全退出游戏，等 Steam 云同步结束。<br>2. 调整数值或物品，点击右上角「预览改动」。<br>3. 确认写入后再启动游戏。合作世界的设置会影响所有队员。</p><div class="warn">候选版本 · 存档格式已离线验证，尚未完成游戏内验证。请先在测试世界使用。热键扩展未启用。</div></div>`)}</div>${panel('layers','本机世界',`<div class="gap">${choose}<p>读取 %LOCALAPPDATA%\\Pal\\Saved\\SaveGames 下的 Steam 世界。存档和图标仅在本机处理。</p></div>`,btn('scan','重新扫描','tiny mint'))}</div>`
+ return `<div class="split"><div class="stack">${panel('control','房主控制台',`<div class="gap">${rescueNotice()}${head}${metrics}${warnings}${points.length?`<h2>${I('twinkle',24)} 房主科技</h2><div class="fields">${points.map(fieldRow).join('')}</div>`:''}</div>`)}${panel('save','使用须知',`<div class="gap"><p>1. 完全退出游戏，等 Steam 云同步结束。<br>2. 调整数值或物品，点击右上角「预览改动」。<br>3. 确认写入后再启动游戏。合作世界的设置会影响所有队员。</p><div class="warn">候选版本 · 存档格式已离线验证，尚未完成游戏内验证。请先在测试世界使用。热键扩展未启用。</div></div>`)}</div>${panel('layers','本机世界',`<div class="gap">${choose}<p>读取 %LOCALAPPDATA%\\Pal\\Saved\\SaveGames 下的 Steam 世界。存档和图标仅在本机处理。</p></div>`,btn('scan','重新扫描','tiny mint'))}</div>`
 }
 function fieldRow(f){
- return `<label class="row flex between ${f.key in field?'changed':''}"><span class="grow"><b>${html(f.label)}</b><br><small>${f.min} – ${f.max}　原值 ${f.value}</small></span><input data-field="${f.key}" type="number" min="${f.min}" max="${f.max}" step="${f.integer?1:'any'}" value="${field[f.key]??f.value}"></label>`
+ return `<label class="row flex between ${f.key in field?'changed':''}"><span class="grow"><b>${html(f.label)}</b><br><small>${f.min} – ${f.max}　原值 ${f.value}</small></span><input data-field="${f.key}" type="number" required min="${f.min}" max="${f.max}" step="${f.integer?1:'any'}" value="${field[f.key]??f.value}"></label>`
 }
 function summary(){
  return panel('layers','待写入改动',`<div class="gap">${count()?lines():empty('调整数值后会在这里列出改动。')}${btn('preview','预览改动','primary full',!count())}${btn('clear','全部撤销','full',!count())}</div>`)
@@ -101,8 +102,19 @@ function rates(){
  const rows=data.fields.filter(f=>!f.integer)
  return `<div class="split">${panel('settings','世界设置',`<div class="gap"><p>倍率为 1 表示标准值。只显示当前世界中存在的字段。</p>${rows.length?`<div class="fields">${rows.map(fieldRow).join('')}</div>`:empty('未找到可编辑的世界设置。')}</div>`,badge())}<div class="stack detail">${summary()}${heroCat}</div></div>`
 }
+function rescueNotice(){
+ return runtimeWarning?`<div class="warn gap"><b>运行组件需要处理</b><span>${html(runtimeWarning)}</span>${runtimeWarning.includes('aka.ms/vc14/')?btn('runtime','打开微软官方下载 · x64','tiny'):''}</div>`:''
+}
 function backups(){
- return `<div class="split">${panel('save','备份与恢复',`<div class="gap"><div class="flex between"><p>当前世界共有 ${data.backups.length} 个还原点</p>${btn('make','＋ 手动备份','mint')}</div>${data.backups.map(b=>`<div class="row flex"><div class="grow"><h3>${html(b.date)}　<span class="tag">${html(b.reason)}</span></h3><small>${human(b.size)} · ${html(b.id.slice(0,8))}</small></div>${btn('restore:'+b.id,'恢复此版本')}</div>`).join('')||empty('首次写入之前会自动创建备份。')}</div>`,badge())}<div class="stack detail">${panel('layers','恢复范围',`<div class="gap"><p>备份包含世界、房主角色、已有的世界选项和世界元数据。还原会覆盖这些文件。其他玩家的独立角色文件、游戏自带备份和 Steam 云端记录不在范围内。</p><div class="warn">退出游戏并等待云同步结束后再还原。合作世界建议另存整个存档目录。</div>${btn('folder','打开备份目录','mint')}</div>`)}${heroCat}</div></div>`
+ const state=rescue||data
+ const records=state?.backups||[]
+ const pending=!!rescue?.pending
+ const heading=rescue?'存档救援':'备份与恢复'
+ const list=records.map(b=>`<div class="row flex"><div class="grow wrap"><h3>${html(b.date)}　<span class="tag">${html(b.reason)}</span></h3><small>${human(b.size)} · ${html(b.id.slice(0,8))}${b.exportOnly?' · 仅导出留存':''}</small></div>${btn('export:'+b.id,'导出','tiny')}${btn('restore:'+b.id,'恢复此版本','',b.exportOnly||rescue?.canRestore===false)}</div>`).join('')
+ const advice=rescue?.archived?'原世界目录已不存在。可将备份导出到独立目录，再核对其他角色及世界数据。':rescue?.canRestore===false?'原目录暂时无法安全写入。请先导出备份，再检查文件权限和路径。':rescue?'备份列表可独立读取。恢复会补回快照中包含的缺失文件，并保留原目录中的其他文件。':'还原前会自动保存当前版本。'
+ const message=pending?`<div class="warn gap"><b>上次写入中断</b>请先退出游戏并等待同步结束。可尝试安全回滚，若检测到外部改动，请先导出备份核对，再决定是否恢复指定版本。${btn('recover','尝试安全回滚','mint',!rescue.canRestore)}</div>`:''
+ const head=`<div class="flex between"><b class="wrap">${html(world?.name||'尚未选择世界')} · ${records.length} 个还原点</b>${data?btn('make','＋ 手动备份','mint'):btn('scan','重新扫描','tiny')}</div>`
+ return `<div class="split">${panel('save',heading,`<div class="gap">${rescueNotice()}${head}${rescue?.error?`<div class="warn wrap">${html(rescue.error)}</div>`:''}${message}${list||empty('未找到该世界的历史备份。')}</div>`,world?badge():'')}<div class="stack detail">${panel('layers','恢复范围',`<div class="gap"><b>${advice}</b><p>还原点覆盖世界、房主角色、已有的世界选项和世界元数据。其他玩家的独立角色、游戏自动备份和 Steam 云端记录不在范围内。</p><div class="warn">请完全退出游戏，等待云同步完成并关闭其他编辑器。合作世界建议额外备份整个存档目录。</div>${btn('folder','打开备份目录','mint')}${btn('exports','打开救援导出目录')}</div>`)}${heroCat}</div></div>`
 }
 function source(){
  const pal=view==='pals'
@@ -110,9 +122,17 @@ function source(){
  if(tab==='catalog'||tab==='special')return Object.keys(db.items).filter(id=>(db.items[id].group==='特殊道具')===(tab==='special')).map(id=>({key:'new:'+id,id,container:tab==='special'?'key':'bag',isNew:true}))
  return data.items.filter(r=>tab==='bag'?['bag','food','key'].includes(r.container):r.container==='box')
 }
-function usable(r){
- return r.isNew?db.add[r.container].includes(r.id):r.editable
+function availability(r){
+ if(!r.isNew)return r.editable?'':'只读'
+ if(!db.add[r.container].includes(r.id))return '只读图鉴'
+ if(r.container==='key'){
+  if(data.items.some(e=>e.container==='key'&&catalogId(e.id)===r.id))return '已拥有'
+  if(Object.values(changes).some(p=>p.id===r.id))return '已暂存'
+ }
+ if(!data.empty.some(e=>e.container===r.container&&!changes[e.key]))return '无空位'
+ return ''
 }
+function usable(r){return !availability(r)}
 function grid(){
  const pal=view==='pals', list=source()
  const choices=pal?[['all','全部帕鲁'],['party','同行队伍'],['storage','终端'],['clone','添加帕鲁']]:[['bag','已有物品'],['box','据点仓储'],['catalog','添加物品'],['special','特殊道具']]
@@ -134,8 +154,8 @@ function cards(){
  const cells=drawn.map((r,i)=>{
   const o=info(r.id,pal), name=r.nick||o.name||r.id, change=changes[r.key]
   const label=pal?`Lv.${r.level||1}`:r.isNew?(o.sub||''):('×'+(change?.count??r.count))
-  const footer=pal?(tab==='clone'?'复制到终端':labels[r.container]+' · '+r.slot):r.isNew?(usable(r)?'＋ 添加':'只读图鉴'):(r.editable?'调整数量':labels[r.container]+' · 只读')
-  return `<button data-act="pick:${i}" title="${html(name)}" class="cell ${active===r.key?'chosen':''}">${pic(r.id,pal)}<span class="amount">${html(label)}</span>${change?'<span class="flag">已改</span>':''}<span class="title">${html(name)}</span><span class="action ${pal||usable(r)?'mint':''}">${footer}</span></button>`
+  const footer=pal?(tab==='clone'?'复制到终端':labels[r.container]+' · '+r.slot+(r.editable?'':' · 只读')):r.isNew?(availability(r)||'＋ 添加'):(r.editable?'调整数量':labels[r.container]+' · 只读')
+  return `<button data-act="pick:${i}" title="${html(name)}" class="cell ${active===r.key?'chosen':''}">${pic(r.id,pal)}<span class="amount">${html(label)}</span>${change?'<span class="flag">已改</span>':''}<span class="title">${html(name)}</span><span class="action ${(pal?r.editable:usable(r))?'mint':''}">${footer}</span></button>`
  }).join('')
  $('#results').innerHTML=`<div class="flex pages"><b class="grow">共 <span class="ink">${list.length.toLocaleString()}</span> 项　${I('heart',16)} ${I('heart',16)} ${I('heart',16)}</b>${btn('prev','〈','',!page)}<span class="number">${page+1} / ${max}</span>${btn('next','〉','',page+1===max)}</div>${cells?`<div class="grid">${cells}</div>`:empty(tab==='box'?'只显示可核实归属的普通储物箱。':tab==='clone'?'没有可安全复制的自有终端帕鲁。':'当前筛选下没有结果。')}`
  $('#detail').innerHTML=(selected?details(selected,pal):'')+(pal?'':heroCat)
@@ -159,36 +179,50 @@ function resetFilter(){
  group='';q='';filter='all';page=0;active=''
 }
 function goto(v){
- view=data?v:'home'
+ view=data||v==='backup'?v:'home'
  resetFilter();tab=view==='items'?'bag':'all';render()
  window.scrollTo(0,0)
 }
-function params(){return {key:world.key,signature:data.signature}}
+function params(){return {key:world.key,signature:data?.signature??rescue?.signature}}
+async function rescueWorld(w,error=''){
+ const state=await rpc('rescue',{key:w.key})
+ rescue={...state,error};world=w;data=null;field={};changes={};goto('backup')
+}
 async function selectWorld(w){
- if(!w||!w.host){data=null;world=w;field={};changes={};goto('home');return}
- if(w.pending){
-  dialog('检测到中断的写入',`<p>请退出游戏。工坊会校验文件，并回滚到上次写入之前的还原点。</p>`,'恢复中断',async()=>{await rpc('recover',{key:w.key});await scan(w.key)})
-  return
- }
- const fresh=await rpc('read',{key:w.key})
- data=fresh;world=w;changes={};field={};goto('home')
+ if(!w){data=null;world=null;rescue=null;field={};changes={};goto('home');return}
+ if(w.pending||w.missing||w.archived||!w.host)return rescueWorld(w)
+ let fresh
+ try{fresh=await rpc('read',{key:w.key})}
+ catch(err){return rescueWorld(w,err.message)}
+ data=fresh;world=w;rescue=null;changes={};field={};goto('home')
 }
 async function scan(prefer){
  const result=await rpc('list')
- worlds=result.worlds;version=result.version
- world=null;data=null;field={};changes={};goto('home')
- await selectWorld(worlds.find(w=>w.key===prefer)||worlds.find(w=>w.host))
+ worlds=result.worlds;version=result.version;runtimeWarning=result.runtimeWarning
+ world=null;data=null;rescue=null;field={};changes={};goto('home')
+ await selectWorld(worlds.find(w=>w.key===prefer)||worlds.find(w=>w.host&&!w.archived)||worlds[0])
 }
 function preview(){
- const payload={...params(),fields:field,changes}
+ const invalid=$('[data-field][aria-invalid="true"]')
+ if(invalid){invalid.focus();invalid.reportValidity();return}
+ if(!count()){popup('还没有待写入的改动');return}
+ const payload=structuredClone({...params(),fields:field,changes})
+ const description=lines(),total=count()
  return rpc('preview',payload).then(r=>{
   const files=r.files.map(f=>`<div class="flex between"><b>${html(f.name)}</b><small>${human(f.before)} → ${human(f.after)}</small></div>`).join('')
-  dialog(`写入前核对 · ${world.name}`,`${lines()}${files}<div class="warn">请完全退出游戏并等待 Steam 云同步结束。确认后会先备份再写入。新版存档可能变大，首次请在测试世界验证。</div>`,`备份并写入 ${count()} 项`,async()=>{
-   await rpc('commit',{...payload,digest:r.digest,seed:r.seed})
+  dialog(`写入前核对 · ${world.name}`,`${description}${files}<div class="warn">请退出游戏、等待 Steam 云同步结束并关闭其他编辑器。确认后会先备份再写入。新版存档可能变大，首次请使用测试世界。</div>`,`备份并写入 ${total} 项`,async()=>{
+   if(JSON.stringify(payload)!==JSON.stringify({...params(),fields:field,changes}))throw Error('改动已更新，请重新预览')
+   try{await rpc('commit',{...payload,digest:r.digest,seed:r.seed})}
+   catch(err){await checkPending(err);return}
    await scan(world.key)
    popup('已写入并校验。可在「备份恢复」中还原。')
   })
  })
+}
+async function checkPending(err){
+ const state=await rpc('rescue',{key:world.key})
+ if(state.pending){await rescueWorld(world,err.message);return}
+ throw err
 }
 function number(input){
  if(!input.value||!input.checkValidity()||!Number.isInteger(input.valueAsNumber))throw Error(`请输入 ${input.min} – ${input.max} 的整数`)
@@ -196,6 +230,7 @@ function number(input){
 }
 async function action(cmd){
  const ix=cmd.indexOf(':'), k=ix<0?'':cmd.slice(ix+1), op=ix<0?cmd:cmd.slice(0,ix)
+ if(op==='backup'&&!data&&!rescue&&worlds.length)return rescueWorld(worlds[0])
  if(pages.some(([id])=>id===op))return goto(op)
  const r=drawn.find(x=>x.key===active)
  switch(op){
@@ -211,22 +246,29 @@ async function action(cmd){
  case 'max':$('#amount').value=$('#amount').max;break
  case 'amount':{
   const n=number($('#amount'))
+  if(!usable(r))throw Error('此物品当前不可添加或修改')
   if(r.isNew)changes[$('#slot').value]={id:r.id,count:n}
   else if(n===r.count)delete changes[r.key]
   else changes[r.key]={count:n}
   header();cards();popup('已暂存，点击「预览改动」核对后写入');break
  }
  case 'palSave':{
+  if(!r?.editable)throw Error('此角色仅供查看')
   const p={}
   for(const input of document.querySelectorAll('[data-iv]')){
-   const name=input.dataset.iv,value=number(input)
-   if(value!==r[name])p[name]=value
+   const name=input.dataset.iv
+   if(input.valueAsNumber!==r[name])p[name]=number(input)
   }
-  const values=[...document.querySelectorAll('.skill')].map(v=>v.value).filter(Boolean)
-  if(new Set(values).size!==values.length)throw Error('词条不能重复')
-  if(JSON.stringify(values)!==JSON.stringify(r.passives))p.passives=values
+  const values=[...document.querySelectorAll('.skill')].map(v=>v.value||'None')
+  const passiveAt=i=>r.passives[i]||'None'
+  if(values.some((v,i)=>v!==passiveAt(i))){
+   const actual=values.filter(v=>v!=='None').map(v=>v.toLowerCase())
+   if(new Set(actual).size!==actual.length)throw Error('词条不能重复')
+   while(values.length&&values.at(-1)==='None'&&values.length>r.passives.length)values.pop()
+   p.passives=actual.length?values:[]
+  }
   if(Object.keys(p).length)changes[r.key]=p;else delete changes[r.key]
-  header();cards();popup('已更新待写入改动');break
+  header();cards();popup(changes[r.key]?'已更新待写入改动':'与原始属性一致，未加入改动');break
  }
  case 'clone':changes[r.key]={clone:true};header();cards();popup('已加入待写入改动');break
  case 'undo':$('#modal').close();delete changes[k];delete field[k];render();break
@@ -235,43 +277,71 @@ async function action(cmd){
  case 'make':
   data.backups=await rpc('backup',params());render();popup('备份完成并已校验');break
  case 'folder':bridge.postMessage('openBackups');break
- case 'restore':
+ case 'exports':bridge.postMessage('openRescue');break
+ case 'runtime':bridge.postMessage('openRuntime');break
+ case 'rescue':return guard(()=>rescueWorld(worlds.find(w=>w.key===k)))
+ case 'export':{
+  const out=await rpc('export',{key:world.key,id:k})
+  return dialog('已校验并导出备份',`<p>备份已导出为独立副本，原世界未改动。</p><div class="row wrap">${html(out.folder)}</div>`,'打开救援导出目录',()=>bridge.postMessage('openRescue'))
+ }
+ case 'recover':
+  return dialog('恢复中断的写入','<p>仅在文件仍与中断记录匹配时回滚。请先完全退出游戏并确认同步结束。</p>','尝试安全回滚',async()=>{
+   try{await rpc('recover',{key:world.key})}
+   catch(err){return rescueWorld(world,err.message)}
+   await scan(world.key)
+   popup('中断记录已处理')
+  })
+ case 'restore':{
   if(count())throw Error('请先写入或撤销待处理的改动')
-  return dialog('恢复备份',`<p>${html(world.name)} 将回到 ${html(data.backups.find(b=>b.id===k).date)}。当前版本也会自动备份。请先退出游戏并确认云同步完成。</p>`,'确认恢复',async()=>{
-   await rpc('restore',{...params(),id:k})
+  const state=rescue||data
+  const record=state.backups.find(b=>b.id===k)
+  if(!record||record.exportOnly||state.canRestore===false)throw Error('此备份仅可导出')
+  return dialog('恢复备份',`<p>${html(world.name)} 将回到 ${html(record.date)}，还原点 ${html(record.id.slice(0,8))}。将先保留当前文件，再覆盖备份中的对应文件并补回缺失项。</p>${state.pending?'<div class="warn">此操作将替换可能由其他程序写入的内容。请先核对要保留的版本。中断记录将单独留存。</div>':''}<p>请退出游戏和其他编辑器，并确认云同步完成。</p>`,'确认恢复',async()=>{
+   try{await rpc('restore',{key:world.key,signature:state.signature,id:k})}
+   catch(err){await checkPending(err);return}
    await scan(world.key);goto('backup');popup('备份已恢复并校验')
   })
+ }
+
  }
 }
 document.addEventListener('click',e=>{
  const b=e.target.closest('button[data-act]')
  if(b&&!blocked)work(()=>action(b.dataset.act))
 })
+function updateField(node){
+ const key=node.dataset.field, f=data.fields.find(f=>f.key===key)
+ const valid=node.checkValidity()
+ if(valid)node.removeAttribute('aria-invalid')
+ else node.setAttribute('aria-invalid','true')
+ if(!valid||node.valueAsNumber===f.value)delete field[key]
+ else field[key]=node.valueAsNumber
+ node.closest('label').classList.toggle('changed',key in field)
+ const b=$('header [data-act="preview"]')
+ b.disabled=count()===0;b.innerHTML=I('box',22)+`预览改动${count()?' · '+count():''}`
+ if(view==='rates')$('.detail').innerHTML=summary()+heroCat
+}
 document.addEventListener('input',e=>{
- if(e.target.id==='q'){q=e.target.value;page=0;active='';cards()}
+ const node=e.target
+ if(node.id==='q'){q=node.value;page=0;active='';cards()}
+ if(node.dataset.field)updateField(node)
 })
 document.addEventListener('change',e=>{
  const node=e.target
  if(node.id==='world'){
-  const id=node.value;node.value=world.key;work(()=>action('world:'+id))
+  const id=node.value;node.value=world.key
+  if(!blocked)work(()=>action((view==='backup'&&rescue?'rescue:':'world:')+id))
  }else if(node.id==='group'||node.id==='filter'){
   if(node.id==='group')group=node.value;else filter=node.value
   active='';page=0;cards()
- }else if(node.dataset.field){
-  const key=node.dataset.field, f=data.fields.find(f=>f.key===key)
-  if(!node.value||!node.checkValidity()){
-   node.value=field[key]??f.value;popup(`请输入 ${f.min} – ${f.max} 范围内的值`);return
-  }
-  if(node.valueAsNumber===f.value)delete field[key];else field[key]=node.valueAsNumber
-  node.closest('label').classList.toggle('changed',key in field)
-  const b=$('header [data-act="preview"]')
-  b.disabled=count()===0;b.innerHTML=I('box',22)+`预览改动${count()?' · '+count():''}`
-  if(view==='rates')$('.detail').innerHTML=summary()+heroCat
+ }else if(node.dataset.field&&!node.checkValidity()){
+  popup(`请输入 ${node.min} – ${node.max} 范围内的有效数值`)
  }
 })
 document.addEventListener('keydown',e=>{
  if(e.ctrlKey&&e.key.toLowerCase()==='s'){
-  e.preventDefault();if(count()&&!$('#modal').open)work(preview)
+  e.preventDefault()
+  if(!blocked&&!$('#modal').open&&data)work(preview)
  }
 })
 work(async()=>{
@@ -291,9 +361,11 @@ function details(r,pal){
  const o=info(r.id,pal), name=o.name||r.id, patch=changes[r.key]||{}
  const intro=`${pic(r.id,pal,true)}<div class="wrap"><h2>${I('heart',23)} ${html(r.nick||name)}</h2><small>${html(r.nick?name+' · ':'')}${html(r.id)}</small></div>`
  let controls=''
- if(pal){
+ if(pal&&!r.editable){
+  controls=`<span class="hint">${loc(r)} · Lv.${r.level}</span><div class="warn">此角色来自导入、未识别为可编辑的帕鲁，或原始数据不受支持。为保留原始存档，仅供查看。</div>`
+ }else if(pal){
   const values=[['hp','生命'],['attack','攻击'],['defense','防御']].filter(([k])=>r[k]!=null)
-  const skills=[...new Set(data.pals.flatMap(p=>p.passives))].filter(k=>k&&k!=='None').sort()
+  const skills=[...new Set(data.pals.filter(p=>p.editable).flatMap(p=>p.passives))].filter(k=>k&&k!=='None').sort()
   const attrs=values.map(([k,label])=>`<label class="flex between">${label}个体值<input data-iv="${k}" type="number" min="0" max="100" value="${patch[k]??r[k]}"></label>`).join('')
   const passives=(patch.passives||r.passives)
   const pass=skills.length?[0,1,2,3].map(i=>`<select class="full skill" aria-label="被动词条 ${i+1}">${option('','空词条',passives[i]||'')+skills.map(s=>option(s,s,passives[i])).join('')}</select>`).join(''):''
@@ -301,12 +373,12 @@ function details(r,pal){
   controls=`<span class="hint">${loc(r)}　${html(o.element)}属性 · Lv.${r.level}</span>${clone?`<p>复制这只普通帕鲁到首个可用的终端空位。会生成独立编号，保留原有属性。只允许复制核对通过的自有帕鲁。</p><b>剩余可用空位 ${data.cloneSlots-cloneCount()}</b>${btn('clone','＋ 添加到终端','primary',!!changes[r.key]||cloneCount()>=data.cloneSlots)}`:`${attrs}${pass?'<small>被动词条 · 从已拥有的词条中选择</small>'+pass:''}${btn('palSave','暂存属性改动','mint')}`}`
  }else{
   const slots=data.empty.filter(e=>e.container===r.container&&!changes[e.key])
-  const duplicate=r.container==='key'&&(data.items.some(e=>e.container==='key'&&e.id===r.id)||Object.values(changes).some(p=>p.id===r.id))
+  const reason=availability(r)
   const max=r.container==='key'?1:o.stack
   controls=`<div class="flex"><span class="tag">${html(o.group||'未分类')}</span><small>${html(o.sub)}　${r.isNew?'':loc(r)}</small></div>`
-  if(!usable(r))controls+='<div class="warn">当前版本只支持查看此物品。无法确认附加数据时会停用写入。</div>'
-  else if(duplicate)controls+='<p>已拥有或已加入本次改动。伙伴装备只能持有一件。</p>'
-  else if(r.isNew&&!slots.length)controls+='<p>没有可用空位，请先在游戏中整理背包。</p>'
+  if(reason==='已拥有'||reason==='已暂存')controls+='<p>已拥有或已加入本次改动。伙伴装备只能持有一件。</p>'
+  else if(reason==='无空位')controls+='<p>没有可用空位，请先在游戏中整理背包。</p>'
+  else if(reason)controls+='<div class="warn">当前版本只支持查看此物品。无法确认附加数据时会停用写入。</div>'
   else controls+=`${r.isNew?`<label>放入 <select id="slot">${slots.map(s=>option(s.key,loc(s))).join('')}</select></label>`:''}<label class="flex between">${r.isNew?'添加数量':'修改后数量'}<input id="amount" type="number" min="1" max="${max}" value="${patch.count??r.count??1}">${btn('max','最大','tiny')}</label><small>每格上限 ${max}　${r.isNew?'剩余空位 '+slots.length:'当前数量 '+r.count}</small>${btn('amount',I('bag',22)+(r.isNew?'加入改动':'暂存数量'),'primary full')}`
  }
  return panel('twinkle',pal?'帕鲁详情':'物品详情',`<div class="gap">${intro}${controls}${changes[r.key]?btn('undo:'+r.key,'撤销此项'):''}</div>`,'','cream')

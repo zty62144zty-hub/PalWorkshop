@@ -7,7 +7,7 @@ import sys
 import uuid
 
 from . import __version__, catalog, codec, level
-from .fields import fields, check, HOST, LEVEL, OPTIONS, META
+from .fields import fields, check, HOST, LEVEL, OPTIONS
 from .storage import Storage, readfiles, signature
 
 
@@ -25,7 +25,7 @@ def unpack(files):
 def call(store,req):
     op = req.get("op")
     if op=="list":
-        return dict(worlds=store.worlds(),version=__version__)
+        return dict(worlds=store.worlds(),version=__version__,runtimeWarning=codec.runtime_warning())
     if op=="catalog":
         return dict(**catalog.CATALOG,add={c:[k for k in catalog.ITEMS if level.addable(k,c)] for c in ("bag","key")})
     if op=="icons":
@@ -42,6 +42,17 @@ def call(store,req):
             result[k] = "data:image/png;base64,"+base64.b64encode(data).decode() if data else None
         return result
     key = req["key"]
+    if op=="rescue":
+        return store.rescue_info(key)
+    if op=="export":
+        return {"folder":str(store.export(key,req["id"]))}
+    if op=="restore":
+        # Storage verifies all candidate files and the current revision under
+        # the write guard. Live files may be missing or undecodable.
+        if not req.get("signature") or not req.get("id"):
+            raise ValueError("请先核对当前世界状态和备份版本")
+        store.restore(key,req["id"],req["signature"])
+        return {}
     folder = store.find(key)
     if op=="recover":
         store.recover(key)
@@ -64,16 +75,6 @@ def call(store,req):
     if op=="backup":
         store.write(key,files,files,"手动备份")
         return store.history(key)
-    if op=="restore":
-        previous = store.load(key,req["id"])
-        if set(previous)!=set(files):
-            raise ValueError("存档文件集合已变化，无法自动恢复")
-        if previous==files:
-            raise ValueError("当前存档与这份备份相同")
-        unpack(previous)
-        # Restore the host, world and settings together, including their level metadata.
-        store.write(key,files,previous,"恢复前")
-        return {}
     if op not in ("preview","commit"):
         raise ValueError("无法识别的命令")
     raw = unpack(files)

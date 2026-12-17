@@ -13,6 +13,7 @@ _HEADER = struct.Struct("<II4s")
 _BLOCK = 256 * 1024
 _LIMIT = 512 * 1024 * 1024  # Single-player saves, before allocating a decoder buffer.
 _STORE = b"\xcc\x0a"  # Restart, uncompressed block, Mermaid.
+_VC_RUNTIME = "https://aka.ms/vc14/vc_redist.x64.exe"
 
 
 def _header(data: bytes) -> tuple[int, int, bytes]:
@@ -77,11 +78,30 @@ def _block_ends(data: bytes, size: int) -> list[int]:
     return ends
 
 
-def _read_mermaid(data: bytes, size: int) -> bytes:
+def _decoder():
     try:
         import ooz
-    except ImportError as exc:
-        raise RuntimeError("缺少 pyooz 解码组件，无法读取 PlM1，请重新安装完整版本") from exc
+    except ModuleNotFoundError as exc:
+        raise RuntimeError("缺少 pyooz 解码组件，请重新完整解压或安装帕鲁工坊。") from exc
+    except (ImportError, OSError) as exc:
+        raise RuntimeError(
+            "PlM1 解码组件加载失败。请安装或修复 Microsoft Visual C++ x64 运行库"
+            f"（MSVCP140.dll）并重启工坊。官方下载 {_VC_RUNTIME}"
+        ) from exc
+    return ooz
+
+
+def runtime_warning() -> str | None:
+    """Probe the same native decoder the application will use, without accessing saves."""
+    try:
+        _decoder()
+    except RuntimeError as exc:
+        return str(exc)
+    return None
+
+
+def _read_mermaid(data: bytes, size: int) -> bytes:
+    ooz = _decoder()
     try:
         return ooz.decompress(data[_HEADER.size:], size)
     except (ValueError, RuntimeError, OSError) as exc:

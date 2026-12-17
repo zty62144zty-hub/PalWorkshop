@@ -12,6 +12,9 @@ input:focus,select:focus,button:focus-visible{outline:3px solid var(--hot);outli
 svg{flex:none;vertical-align:middle}
 input,select{max-width:100%}
 input[type=number]{font-weight:750;text-align:center;width:112px}
+input[aria-invalid="true"]{border-color:#b5003f;background:#fff2ee;outline:2px solid #d64268}
+.warn{overflow-wrap:anywhere}
+.row>.gap>button{white-space:nowrap}
 header{height:74px;padding:0 var(--pad);display:flex;align-items:center;gap:12px;background:var(--bg);border-bottom:var(--line) solid var(--border);position:sticky;top:0;z-index:4}
 .logo{padding:1px 11px 1px 4px;font-weight:900;font-size:23px;border-radius:9px;letter-spacing:1px;white-space:nowrap}
 .logo img{width:46px}

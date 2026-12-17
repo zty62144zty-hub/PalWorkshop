@@ -9,3 +9,4 @@ out/
 *.tmp
 .vs/
 .vscode/
+node_modules/

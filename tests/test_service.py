@@ -100,7 +100,7 @@ class TestService(unittest.TestCase):
         self.assertEqual(storage.readfiles(self.world), disk)
         self.assertFalse(self.store.backups.exists())
 
-    def test_backup_rejects_tampering_and_missing_files(self):
+    def test_restore_repairs_missing_files_but_rejects_tampering(self):
         history = self.call("backup", signature=self.sig)
         self.assertEqual(storage.readfiles(self.world), self.initial)
         self.assertEqual(len(history), 1)
@@ -108,13 +108,57 @@ class TestService(unittest.TestCase):
         (self.world / OPTIONS).unlink()
         current = self.call("read")
         self.assertTrue(current["warnings"])
-        with self.assertRaises(ValueError):
-            self.call("restore", signature=current["signature"], id=token)
+        self.call("restore", signature=current["signature"], id=token)
+        self.assertEqual(storage.readfiles(self.world), self.initial)
         (self.world / OPTIONS).write_bytes(sample(OPTIONS))
         (self.store.backups / self.key / token / META).write_bytes(b"tampered")
         with self.assertRaises(ValueError):
             self.call("restore", signature=self.call("read")["signature"], id=token)
         self.assertEqual((self.world / OPTIONS).read_bytes(), sample(OPTIONS))
+
+    def test_independent_rescue_routes_and_complete_exports(self):
+        token = self.call("backup", signature=self.sig)[0]["id"]
+        for index, name in enumerate((LEVEL, HOST, OPTIONS, META)):
+            for missing in (False, True):
+                with self.subTest(file=index, missing=missing):
+                    if missing:
+                        (self.world / name).unlink()
+                    else:
+                        (self.world / name).write_bytes(b"damaged")
+                    info = self.call("rescue")
+                    self.assertTrue(info["canRestore"])
+                    self.assertTrue(any(b["id"] == token for b in info["backups"]))
+                    with self.assertRaises(ValueError):
+                        self.call("restore", signature=self.sig, id=token)
+                    self.call("restore", signature=info["signature"], id=token)
+                    self.assertEqual(storage.readfiles(self.world), self.initial)
+        self.world.rename(self.root / "isolated-copy")
+        info = self.call("rescue")
+        self.assertTrue(info["archived"])
+        self.assertFalse(info["canRestore"])
+        self.assertEqual(self.call("list")["worlds"][0]["key"], self.key)
+        with self.assertRaises(ValueError):
+            self.call("restore", signature=info["signature"], id=token)
+        self.assertFalse(self.world.exists())
+        exported = Path(self.call("export", id=token)["folder"])
+        self.assertTrue(exported.is_relative_to(self.root / "Rescue"))
+        self.assertEqual(storage.readfiles(exported), self.initial)
+        with self.assertRaises(ValueError):
+            self.call("export", id="../other")
+
+    def test_export_only_damage_snapshot_cannot_replace_repaired_world(self):
+        token = self.call("backup", signature=self.sig)[0]["id"]
+        (self.world / LEVEL).write_bytes(b"damaged")
+        info = self.call("rescue")
+        self.call("restore", signature=info["signature"], id=token)
+        after = self.call("rescue")
+        broken = next(b for b in after["backups"] if b["id"] != token)
+        self.assertTrue(broken["exportOnly"])
+        with self.assertRaises(ValueError):
+            self.call("restore", signature=after["signature"], id=broken["id"])
+        self.assertEqual(storage.readfiles(self.world), self.initial)
+        exported = Path(self.call("export", id=broken["id"])["folder"])
+        self.assertEqual((exported / LEVEL).read_bytes(), b"damaged")
 
     def test_field_validation_and_readback_verification(self):
         invalid = [{}, {"Fake": 1}, {"TechnologyPoint": 10}, {"TechnologyPoint": 2.5},
